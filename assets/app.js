@@ -1,4 +1,5 @@
 import { createNotifications } from "./notifications.js";
+import { createCertificates } from "./certificates.js";
 import { dnsPrefix, dnsFullName } from "./dns.js";
 import { createGtm } from "./gtm.js";
 import {
@@ -105,6 +106,7 @@ const pages = {
     "管理通知渠道、云端回调与投递记录。",
   ],
   events: ["操作记录", "activity", "操作记录", "追踪配置发布和资源管理操作。"],
+  certificates: ["SSL 证书监控", "shield", "SSL 证书监控", "检查网站证书到期时间并发送提醒。"],
   settings: [
     "设置",
     "settings",
@@ -113,6 +115,7 @@ const pages = {
   ],
 };
 const readActions = new Set([
+  "ssl.list",
   "notify.list",
   "boot",
   "overview",
@@ -243,6 +246,7 @@ const ctx = () =>
   });
 const gtm = createGtm({ api, ctx, render, queryResources });
 const notifications = createNotifications({ api, render });
+const certificates = createCertificates({ api, render, pageHead });
 const accountLogo = (a) =>
   `<div class="provider-logo ${e(a.provider)}">${e({ aliyun: "阿", tencent: "腾", ucloud: "U", cloudflare: "C" }[a.provider])}</div>`;
 function pageHead(actions = "") {
@@ -328,6 +332,7 @@ function render() {
     events: eventsView,
     settings: settingsView,
     notifications: notifications.view,
+    certificates: certificates.view,
   };
   shell(views[route]());
   if (route === "gtm") gtm.mount();
@@ -1159,6 +1164,7 @@ const actions = {
   refresh: () => refresh(),
   logout: async () => {
     notifications.reset();
+    certificates.reset();
     await api("logout");
     boot = await api("boot");
     auth();
@@ -1579,6 +1585,7 @@ const actions = {
           { file: form.querySelector("[type=file]").files[0] },
         );
         notifications.reset();
+        certificates.reset();
         toast("备份已恢复");
         await refresh();
       },
@@ -1682,7 +1689,7 @@ function captureTree() {
   r.summary = form.elements.summary.value;
   return r;
 }
-Object.assign(actions, gtm.actions, notifications.actions);
+Object.assign(actions, gtm.actions, notifications.actions, certificates.actions);
 Object.assign(actions, {
   "tree.remove": (d) => {
     const path = JSON.parse(d.path);

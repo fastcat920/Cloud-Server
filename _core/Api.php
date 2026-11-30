@@ -90,7 +90,7 @@ final class Api
     }
     private function safe(array $state): array
     {
-        unset($state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs']);
+        unset($state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs'],$state['certificates']);
         $state['restore_backups'] = array_map('basename',glob($this->store->directory().'/backups/before-restore-*.php') ?: []);
         rsort($state['restore_backups']);
         foreach ($state['versions'] as &$v) $v['edit_token'] = Checks::token($v);
@@ -126,7 +126,7 @@ final class Api
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
         try {
             $write = $method === 'POST';
-            $reads = ['notify.list','boot','overview','regions','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
+            $reads = ['ssl.list','notify.list','boot','overview','regions','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
             if (!$write && !in_array($action, $reads, true)) {
                 throw new ApiError('此操作需要 POST 请求', 405);
             }
@@ -240,6 +240,13 @@ final class Api
         $exclusive = in_array($action,['target.save','target.delete','plan.save','account.save','account.delete','config.settings','restore','import.v1','template.delete'],true) ? (new Releases($this->store,$this->security,$this->objects,$this->configs))->lock() : null;
         try {
         switch ($action) {
+            case 'ssl.list':case 'ssl.add':case 'ssl.check':case 'ssl.remove':
+                $ssl=new Certificates($this->store,new Notifications($this->store,$this->security));
+                if ($action==='ssl.list') return $ssl->listing();
+                if ($action==='ssl.remove') return $ssl->remove($this->id());
+                $this->limited('ssl.probe',15,60);
+                if ($action==='ssl.add') return $ssl->add($this->text('domain',253), (int)($this->input['channel_id'] ?? 0));
+                return $ssl->check($this->id());
             case 'notify.list':return (new Notifications($this->store,$this->security))->listing()+['worker_path'=>dirname(__DIR__).'/bin/notify-worker.php'];
             case 'notify.channel.save':return (new Notifications($this->store,$this->security))->saveChannel($this->input);
             case 'notify.source.save':return (new Notifications($this->store,$this->security))->saveSource($this->input);
@@ -792,6 +799,7 @@ final class Api
         $source = new Security($backup['key']);
         $data = $backup['state'];
         $data['gtm_changes'] ??= [];
+        $data['certificates'] ??= [];
         foreach (['accounts','targets','versions','publications','settings','events'] as $table) {
             if (!isset($data[$table]) || !is_array($data[$table])) {
                 throw new ApiError('备份缺少数据表：'.$table);
@@ -842,7 +850,7 @@ final class Api
             if (!isset($data['plans'],$data['templates'])) {
                 unset($s['plans'],$s['templates']);
             }
-            foreach (['accounts','targets','versions','publications','settings','events','sequences','plans','templates','gtm_changes','notification_channels','notification_sources','notification_jobs'] as $table) {
+            foreach (['accounts','targets','versions','publications','settings','events','sequences','plans','templates','gtm_changes','notification_channels','notification_sources','notification_jobs','certificates'] as $table) {
                 if (isset($data[$table])) {
                     $s[$table] = $data[$table];
                 }

@@ -15,6 +15,25 @@ final class Checks
             if (!isset($data[$table]) || !is_array($data[$table])) throw new ApiError('备份缺少数据表：'.$table);
         }
         if (isset($data['gtm_changes']) && !is_array($data['gtm_changes'])) throw new ApiError('GTM 历史记录格式无效');
+        if (isset($data['certificates']) && (!is_array($data['certificates']) || count($data['certificates']) > 50)) throw new ApiError('SSL 监控备份无效');
+        $domains = [];
+        $certificateIds = [];
+        foreach ($data['certificates'] ?? [] as $row) {
+            if (!is_array($row) || !is_int($row['id'] ?? null) || $row['id'] < 1 || isset($certificateIds[$row['id']])
+                || !is_string($row['domain'] ?? null) || Certificates::domain($row['domain']) !== $row['domain']
+                || isset($domains[$row['domain']]) || !is_int($row['channel_id'] ?? null) || $row['channel_id'] < 0) {
+                throw new ApiError('SSL 监控备份无效');
+            }
+            foreach (['checked_at','last_success','expires'] as $field) {
+                if (isset($row[$field]) && !is_int($row[$field])) throw new ApiError('SSL 监控时间无效');
+            }
+            foreach (['issuer','error','notify_error','last_notice'] as $field) {
+                if (isset($row[$field]) && !is_string($row[$field])) throw new ApiError('SSL 监控备份无效');
+            }
+            if ($row['channel_id']) Store::find($data,'notification_channels',$row['channel_id']);
+            $certificateIds[$row['id']] = true;
+            $domains[$row['domain']] = true;
+        }
         foreach (['notification_channels','notification_sources','notification_jobs'] as $table) if (isset($data[$table]) && !is_array($data[$table])) throw new ApiError('通知备份格式无效');
         foreach (['accounts','targets','versions','publications','plans','templates','notification_channels','notification_sources','notification_jobs'] as $table) {
             $ids = [];

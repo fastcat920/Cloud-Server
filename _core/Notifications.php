@@ -55,6 +55,7 @@ final class Notifications
         return $this->store->transaction(function(&$s)use($kind,$id){
             $table=$kind==='channel'?'notification_channels':'notification_sources';$row=Store::find($s,$table,$id);
             if ($kind==='channel') foreach($s['notification_sources'] ?? [] as $source) if($source['channel_id']===$id)throw new ApiError('渠道仍被告警来源使用，请先修改或删除来源');
+            if ($kind==='channel') foreach($s['certificates'] ?? [] as $certificate) if($certificate['channel_id']===$id)throw new ApiError('渠道仍被 SSL 监控使用，请先移除相应监控');
             $s[$table]=array_values(array_filter($s[$table],fn($r)=>$r['id']!==$id));
             foreach($s['notification_jobs'] ?? [] as $i=>$job) if(($kind==='channel'?$job['channel_id']:$job['source_id'])===$id && in_array($job['status'],['pending','retry'],true))$s['notification_jobs'][$i]['status']='cancelled';
             Store::event($s,'notify.'.$kind.'.delete',$row['name']);return true;
@@ -133,6 +134,10 @@ final class Notifications
         $format=$source['format'] ?? 'readable';
         $hash=hash('sha256',json_encode([$sourceId,$format==='original'?'original-v1':'gtm-readable-v1',$identity],JSON_THROW_ON_ERROR));
         return $this->enqueue($source['channel_id'],$sourceId,$source['name'],($format==='original'?self::message($payload,$raw):self::readable($payload,$raw)),$hash,isset($payload['id']) || isset($payload['eventId']) || isset($payload['time']) || isset($payload['timestamp']) || isset($payload['domainAlertContent']['timestamp'])?86400:30,$format);
+    }
+    public function certificateAlert(int $channelId,string $message,string $key): array
+    {
+        return $this->enqueue($channelId,0,'SSL 证书监控',$message,hash('sha256','ssl:'.$key),86400);
     }
     private function enqueue(int $channelId,int $sourceId,string $sourceName,string $message,string $hash,int $window=30,string $format='original'): array
     {

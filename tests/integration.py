@@ -27,9 +27,14 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   call('setup',{'email':'owner@example.com','password':'native-password-123'},csrf)
   call('setup',{'email':'second@example.com','password':'native-password-123'},csrf,409)
   call('overview',expected=401)
+  call('ssl.list',expected=401)
   call('login',{'email':'owner@example.com','password':'wrong'},csrf,401)
   call('login',{'email':'owner@example.com','password':'native-password-123'},csrf)
   csrf=call('boot')['data']['csrf'];overview=call('overview')['data'];assert len(overview['versions'])==1
+  assert call('ssl.list')['data']['items']==[]
+  for invalid_domain in ['127.0.0.1', '169.254.169.254', 'https://example.com', 'internal.local', 'example.com:8443']:
+   call('ssl.add',{'domain':invalid_domain},csrf,422)
+  assert call('ssl.list')['data']['items']==[]
   call('config.check',{'id':1},csrf,422)
   call('config.save',{'id':1,'content':{},'mode':'plain','expected_token':None},csrf,409)
   account_id=call('account.save',{'name':'Testing <script>','provider':'aliyun','enabled':True,'key':'fake-key','secret':'fake-secret'},csrf)['data']
