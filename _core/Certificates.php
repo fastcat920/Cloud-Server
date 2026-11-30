@@ -35,20 +35,20 @@ final class Certificates
         return $domain;
     }
 
-    public function add(string $domain, int $channel): array
+    public function add(string $domain, int $channel, int $existing = 0): array
     {
         $domain = self::domain($domain);
-        $id = $this->store->transaction(function (&$state) use ($domain, $channel) {
+        $saved = $this->store->transaction(function (&$state) use ($domain, $channel, $existing) {
             $items = $state['certificates'] ?? [];
-            if (count($items) >= 50) throw new ApiError('最多监控 50 个目标');
-            foreach ($items as $row) if ($row['domain'] === $domain) throw new ApiError('该目标已在监控列表中', 409);
-            if ($channel && !Store::find($state, 'notification_channels', $channel)['enabled']) throw new ApiError('通知渠道已停用');
-            $id = Store::id($state, 'certificates');
+            $old = $existing ? Store::find($state, 'certificates', $existing) : [];
+            if (!$existing && count($items) >= 50) throw new ApiError('最多监控 50 个目标');
+            foreach ($items as $row) if ($row['id'] !== $existing && $row['domain'] === $domain) throw new ApiError('该目标已在监控列表中', 409);
+            if ($channel && $channel !== ($old['channel_id'] ?? 0) && !Store::find($state, 'notification_channels', $channel)['enabled']) throw new ApiError('通知渠道已停用');
+            $id = $existing ?: Store::id($state, 'certificates');
             $state['certificates'] ??= [];
-            Store::put($state, 'certificates', ['id'=>$id, 'domain'=>$domain, 'channel_id'=>$channel]);
-            return $id;
+            return Store::put($state, 'certificates', ['id'=>$id, 'domain'=>$domain, 'channel_id'=>$channel] + (($old['domain'] ?? '') === $domain ? $old : []));
         });
-        return $this->check($id);
+        return $existing ? $saved : $this->check($saved['id']);
     }
 
     public function remove(int $id): bool
@@ -109,8 +109,10 @@ final class Certificates
             } catch (ApiError $error) {
                 $result = ['error'=>$error->getMessage()];
             }
-            $row = $this->store->transaction(function (&$state) use ($id, $result) {
-                $row = Store::find($state, 'certificates', $id);
+            $row = $this->store->transaction(function (&$state) use ($id, $result, $row) {
+                $current = Store::find($state, 'certificates', $id);
+                if ($current['domain'] !== $row['domain']) throw new ApiError('监控目标已更改，请重新检测', 409);
+                $row = $current;
                 $row = $result + ['checked_at'=>time(), 'notify_error'=>''] + $row;
                 Store::put($state, 'certificates', $row);
                 return $row;

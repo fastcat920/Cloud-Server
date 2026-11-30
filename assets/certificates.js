@@ -16,6 +16,24 @@ export function createCertificates({ api, render, pageHead }) {
     }
   }
   const date = (value) => value ? new Date(value * 1000).toLocaleString() : "—";
+  function edit(row) {
+    const channels = [{ value: 0, label: "不提醒" }, ...data.channels.map((channel) => ({ value: channel.id, label: channel.name }))];
+    if (row?.channel_id && !channels.some((channel) => channel.value === row.channel_id)) {
+      channels.push({ value: row.channel_id, label: "当前渠道（已停用）" });
+    }
+    modal(
+      row ? "编辑 SSL 监控" : "添加 SSL 监控",
+      row ? "修改目标后可点击「立即检测」读取新证书。" : "保存后立即检查目标的 443 端口。IP 直连读取服务器默认证书。",
+      field("domain", "公网域名或 IP", row?.domain ?? "", "text", 'required maxlength="253" placeholder="输入域名、IPv4 或 IPv6"') +
+        select("channel_id", "Telegram 提醒", channels, row?.channel_id ?? 0),
+      async (form) => {
+        const result = await api(row ? "ssl.edit" : "ssl.add", { ...Object.fromEntries(form), ...(row ? { id: row.id } : {}) });
+        toast(row ? "已保存监控" : result.error || "已添加监控并完成检测", !row && !!result.error);
+        await load();
+      },
+      row ? "保存" : "添加并检测",
+    );
+  }
   return {
     reset() { ++generation; data = null; error = ""; loading = false; },
     view() {
@@ -37,7 +55,7 @@ export function createCertificates({ api, render, pageHead }) {
           e(date(row.checked_at)) + (row.error && row.last_success ? `<small class="help">上次成功 ${e(date(row.last_success))}</small>` : ""),
           e(data.channels.find((channel) => channel.id === row.channel_id)?.name || (row.channel_id ? "渠道停用" : "不提醒")) +
             (row.notify_error ? `<small class="help">${e(row.notify_error)}</small>` : ""),
-          `<div class="toolbar">${button("立即检测", "ssl.check", { id: row.id }, "text")}${button("删除", "ssl.remove", { id: row.id }, "text danger")}</div>`,
+          `<div class="toolbar">${button("立即检测", "ssl.check", { id: row.id }, "text")}${button("编辑", "ssl.edit", { id: row.id }, "text")}${button("删除", "ssl.remove", { id: row.id }, "text danger")}</div>`,
         ];
       });
       return header + warning + panel("监控列表", table(
@@ -46,14 +64,11 @@ export function createCertificates({ api, render, pageHead }) {
     },
     actions: {
       "ssl.refresh": load,
-      "ssl.add": () => modal("添加 SSL 监控", "保存后立即检查目标的 443 端口。IP 直连读取服务器默认证书。",
-        field("domain", "公网域名或 IP", "", "text", 'required maxlength="253" placeholder="输入域名、IPv4 或 IPv6"') +
-        select("channel_id", "Telegram 提醒", [{ value: 0, label: "不提醒" }, ...data.channels.map((row) => ({ value: row.id, label: row.name }))], 0),
-        async (form) => {
-          const result = await api("ssl.add", Object.fromEntries(form));
-          toast(result.error || "已添加监控并完成检测", !!result.error);
-          await load();
-        }, "添加并检测"),
+      "ssl.add": () => edit(),
+      "ssl.edit": ({ id }) => {
+        const row = data.items.find((item) => item.id === Number(id));
+        if (row) edit(row);
+      },
       "ssl.check": async ({ id }) => {
         const result = await api("ssl.check", { id });
         toast(result.error || "检测完成", !!result.error);

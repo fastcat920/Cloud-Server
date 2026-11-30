@@ -240,12 +240,13 @@ final class Api
         $exclusive = in_array($action,['target.save','target.delete','plan.save','account.save','account.delete','config.settings','restore','import.v1','template.delete'],true) ? (new Releases($this->store,$this->security,$this->objects,$this->configs))->lock() : null;
         try {
         switch ($action) {
-            case 'ssl.list':case 'ssl.add':case 'ssl.check':case 'ssl.remove':
+            case 'ssl.list':case 'ssl.add':case 'ssl.edit':case 'ssl.check':case 'ssl.remove':
                 $ssl=new Certificates($this->store,new Notifications($this->store,$this->security));
                 if ($action==='ssl.list') return $ssl->listing();
                 if ($action==='ssl.remove') return $ssl->remove($this->id());
                 $this->limited('ssl.probe',15,60);
                 if ($action==='ssl.add') return $ssl->add($this->text('domain',253), (int)($this->input['channel_id'] ?? 0));
+                if ($action==='ssl.edit') return $ssl->add($this->text('domain',253), (int)($this->input['channel_id'] ?? 0), $this->id());
                 return $ssl->check($this->id());
             case 'notify.list':return (new Notifications($this->store,$this->security))->listing()+['worker_path'=>dirname(__DIR__).'/bin/notify-worker.php'];
             case 'notify.channel.save':return (new Notifications($this->store,$this->security))->saveChannel($this->input);
