@@ -67,6 +67,7 @@ button:disabled {
   padding: 30px 18px;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
   z-index: 10;
 }
 .brand {

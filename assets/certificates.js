@@ -20,7 +20,7 @@ export function createCertificates({ api, render, pageHead }) {
     reset() { ++generation; data = null; error = ""; loading = false; },
     view() {
       if (!data && !loading && !error) queueMicrotask(load);
-      const header = pageHead(button("刷新", "ssl.refresh") + (data ? button("添加域名", "ssl.add", {}, "primary", "plus") : ""));
+      const header = pageHead(button("刷新", "ssl.refresh") + (data ? button("添加监控", "ssl.add", {}, "primary", "plus") : ""));
       const warning = error ? `<div class="notice warn" role="alert">${e(error)}</div>` : "";
       if (!data) return header + (warning || '<p role="status">正在加载证书监控…</p>');
       const rows = data.items.map((row) => {
@@ -41,13 +41,13 @@ export function createCertificates({ api, render, pageHead }) {
         ];
       });
       return header + warning + panel("监控列表", table(
-        ["域名", "检测状态", "剩余时间", "到期时间", "签发机构", "上次检测", "Telegram", "操作"], rows
-      )) + panel("定时巡检", `<div class="panel-body"><p>以网站运行用户每 10 分钟执行一次下列命令。每个域名每 6 小时检查一次。探测面板服务器可见的 443 端口证书有效期。</p><code>${e("/www/server/php/82/bin/php '" + data.worker.replaceAll("'", "'\\''") + "'")}</code></div>`);
+        ["域名 / IP", "检测状态", "剩余时间", "到期时间", "签发机构", "上次检测", "Telegram", "操作"], rows
+      )) + panel("定时巡检", `<div class="panel-body"><p>以网站运行用户每 10 分钟执行一次下列命令。每个监控目标每 6 小时检查一次。探测面板服务器可见的 443 端口证书有效期。</p><code>${e("/www/server/php/82/bin/php '" + data.worker.replaceAll("'", "'\\''") + "'")}</code></div>`);
     },
     actions: {
       "ssl.refresh": load,
-      "ssl.add": () => modal("添加 SSL 监控", "保存后立即检查该域名对外提供的证书。", 
-        field("domain", "域名", "", "text", 'required maxlength="253" placeholder="www.example.com"') +
+      "ssl.add": () => modal("添加 SSL 监控", "保存后立即检查目标的 443 端口。IP 直连读取服务器默认证书。",
+        field("domain", "公网域名或 IP", "", "text", 'required maxlength="253" placeholder="输入域名、IPv4 或 IPv6"') +
         select("channel_id", "Telegram 提醒", [{ value: 0, label: "不提醒" }, ...data.channels.map((row) => ({ value: row.id, label: row.name }))], 0),
         async (form) => {
           const result = await api("ssl.add", Object.fromEntries(form));

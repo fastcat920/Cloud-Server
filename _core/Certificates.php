@@ -21,11 +21,16 @@ final class Certificates
 
     public static function domain(string $domain): string
     {
+        $domain = trim($domain);
+        if (filter_var($domain, FILTER_VALIDATE_IP)) {
+            self::requirePublicIp($domain);
+            return inet_ntop(inet_pton($domain));
+        }
         $domain = strtolower(rtrim(trim($domain), '.'));
         if (!filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
             || !preg_match('/\.[a-z][a-z0-9-]*$/D', $domain)
             || preg_match('/\.(localhost|local|internal|test|invalid|example|onion|arpa)$/D', $domain)) {
-            throw new ApiError('请输入公网域名，例如 www.example.com，不含协议或端口');
+            throw new ApiError('请输入公网域名或 IP，不含协议或端口');
         }
         return $domain;
     }
@@ -35,8 +40,8 @@ final class Certificates
         $domain = self::domain($domain);
         $id = $this->store->transaction(function (&$state) use ($domain, $channel) {
             $items = $state['certificates'] ?? [];
-            if (count($items) >= 50) throw new ApiError('最多监控 50 个域名');
-            foreach ($items as $row) if ($row['domain'] === $domain) throw new ApiError('该域名已在监控列表中', 409);
+            if (count($items) >= 50) throw new ApiError('最多监控 50 个目标');
+            foreach ($items as $row) if ($row['domain'] === $domain) throw new ApiError('该目标已在监控列表中', 409);
             if ($channel && !Store::find($state, 'notification_channels', $channel)['enabled']) throw new ApiError('通知渠道已停用');
             $id = Store::id($state, 'certificates');
             $state['certificates'] ??= [];
@@ -54,21 +59,26 @@ final class Certificates
         });
     }
 
+    private static function requirePublicIp(string $ip): void
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE)
+            || (str_contains($ip, ':') && !preg_match('/^[23][0-9a-f]{3}:/iD', $ip))
+            || (!str_contains($ip, ':') && (int)explode('.', $ip)[0] >= 224)
+            || preg_match('/^(192\.0\.0\.|192\.88\.99\.|2002:|2001::|2001:db8:)/i', $ip)) {
+            throw new ApiError('目标含有非公网或保留地址');
+        }
+    }
+
     private static function probe(string $domain): array
     {
-        $records = @dns_get_record(self::domain($domain).'.', DNS_A | DNS_AAAA);
-        $addresses = array_unique(array_filter(array_map(fn ($row)=>$row['ip'] ?? $row['ipv6'] ?? null, $records ?: [])));
+        $domain = self::domain($domain);
+        $literal = filter_var($domain, FILTER_VALIDATE_IP) !== false;
+        $records = $literal ? [] : @dns_get_record($domain.'.', DNS_A | DNS_AAAA);
+        $addresses = $literal ? [$domain] : array_unique(array_filter(array_map(fn ($row)=>$row['ip'] ?? $row['ipv6'] ?? null, $records ?: [])));
         if (!$addresses) throw new ApiError('无法解析公网地址');
-        foreach ($addresses as $ip) {
-            if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE)
-                || (str_contains($ip, ':') && !preg_match('/^[23][0-9a-f]{3}:/iD', $ip))
-                || (!str_contains($ip, ':') && (int)explode('.', $ip)[0] >= 224)
-                || preg_match('/^(192\.0\.0\.|192\.88\.99\.|2002:|2001::|2001:db8:)/i', $ip)) {
-                throw new ApiError('域名含有非公网或保留地址');
-            }
-        }
+        foreach ($addresses as $ip) self::requirePublicIp($ip);
         $context = stream_context_create(['ssl'=>[
-            'peer_name'=>$domain, 'SNI_enabled'=>true, 'capture_peer_cert'=>true,
+            'peer_name'=>$domain, 'SNI_enabled'=>!$literal, 'capture_peer_cert'=>true,
             'verify_peer'=>false, 'verify_peer_name'=>false,
         ]]);
         foreach (array_slice($addresses, 0, 2) as $ip) {
@@ -124,7 +134,7 @@ final class Certificates
         if (($row['last_notice'] ?? '') === $key) return;
         try {
             $status = $seconds <= 0 ? '已过期' : '剩余 '.ceil($seconds / 86400).' 天';
-            $this->notifications->certificateAlert($row['channel_id'], "SSL 证书".$status."\n域名：".$row['domain']."\n到期：".gmdate('Y-m-d H:i:s', $row['expires'])." UTC", $key);
+            $this->notifications->certificateAlert($row['channel_id'], "SSL 证书".$status."\n监控目标：".$row['domain']."\n到期：".gmdate('Y-m-d H:i:s', $row['expires'])." UTC", $key);
             $update = ['last_notice'=>$key];
         } catch (ApiError $error) {
             $update = ['notify_error'=>$error->getMessage()];

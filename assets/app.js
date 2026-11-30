@@ -93,6 +93,7 @@ const pages = {
     "Cloudflare DNS",
     "管理授权域名与 DNS 记录。",
   ],
+  certificates: ["SSL 证书监控", "shield", "SSL 证书监控", "检查网站证书到期时间并发送提醒。"],
   configs: [
     "客户端配置",
     "code",
@@ -106,7 +107,6 @@ const pages = {
     "管理通知渠道、云端回调与投递记录。",
   ],
   events: ["操作记录", "activity", "操作记录", "追踪配置发布和资源管理操作。"],
-  certificates: ["SSL 证书监控", "shield", "SSL 证书监控", "检查网站证书到期时间并发送提醒。"],
   settings: [
     "设置",
     "settings",
@@ -309,8 +309,8 @@ function shell(content) {
     pages,
   )
     .map(
-      ([key, p], i) =>
-        `${[0, 1, 7, 8].includes(i) ? `<div class="nav-section">${{ 0: "Workspace", 1: "Cloud services", 7: "Configuration", 8: "Management" }[i]}</div>` : ""}<a href="#/${key}" class="nav-item ${route === key ? "active" : ""}" ${route === key ? 'aria-current="page"' : ""}>${icon(p[1])}${e(p[0])}</a>`,
+      ([key, p]) =>
+        `${["overview", "accounts", "configs", "notifications"].includes(key) ? `<div class="nav-section">${{ overview: "Workspace", accounts: "Cloud services", configs: "Configuration", notifications: "Management" }[key]}</div>` : ""}<a href="#/${key}" class="nav-item ${route === key ? "active" : ""}" ${route === key ? 'aria-current="page"' : ""}>${icon(p[1])}${e(p[0])}</a>`,
     )
     .join(
       "",
