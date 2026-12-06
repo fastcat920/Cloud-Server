@@ -397,6 +397,23 @@ final class Cloud
         $service = $section === 'subnets' ? 'vpc' : 'ecs';
         $data = $this->rpc($account,$operation,($aliyun ? ['RegionId'=>$region] : [])+$params,$region,service:$service);
         foreach ($path as $key) $data=$data[$key] ?? [];
+        if ($section === 'types') {
+            $types = [];
+            foreach ($data as $row) {
+                $value = $row[$id];
+                if (isset($types[$value])) continue;
+                $cpu = (int)($row['CpuCoreCount'] ?? $row['CPU'] ?? 0);
+                $memory = (float)($row['MemorySize'] ?? $row['Memory'] ?? 0);
+                $family = $row['InstanceFamily'] ?? $row['InstanceTypeFamily'] ?? '';
+                $types[$value] = [
+                    'value'=>$value, 'cpu'=>$cpu, 'memory'=>$memory, 'family'=>$family,
+                    'label'=>($cpu ? $cpu.' 核 / '.$memory.' GB · ' : '').($family ? $family.' · ' : '').$value,
+                ];
+            }
+            $types = array_values($types);
+            usort($types, fn ($a,$b)=>[$a['cpu'],$a['memory'],$a['value']] <=> [$b['cpu'],$b['memory'],$b['value']]);
+            return $types;
+        }
         return array_values(array_map(fn ($row)=>['value'=>$row[$id],'label'=>($row[$label] ?? $row[$id]).' · '.$row[$id], 'vpc'=>$row['VpcId'] ?? ''], $data));
     }
 

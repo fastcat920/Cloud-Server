@@ -1253,7 +1253,10 @@ async function instanceForm(reinstallId = "") {
     `<div class="form-grid">${row ? "" :
       field("name", "实例名称", "", "text", required) +
       choose("zone", "可用区", zones) +
+      select("cpu_filter", "CPU 核数", [{value:"",label:"全部核数"}]) +
+      select("memory_filter", "内存", [{value:"",label:"全部内存"}]) +
       choose("type", "实例规格", types) +
+      '<p class="help" id="instance-spec-details" aria-live="polite"></p>' +
       choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets) +
       choose("group", "安全组", groups) +
       field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500")}${
@@ -1299,6 +1302,32 @@ async function instanceForm(reinstallId = "") {
   });
   if (!row) {
     const form = document.querySelector("#modal-form");
+    const details = () => {
+      const selected = types.find((item) => item.value === form.elements.type.value);
+      form.querySelector("#instance-spec-details").textContent = selected
+        ? [selected.cpu ? selected.cpu + " 核 CPU" : "", selected.memory ? selected.memory + " GB 内存" : "", selected.family, selected.value].filter(Boolean).join(" · ")
+        : "没有匹配的规格";
+    };
+    const filterTypes = () => {
+      const previous = form.elements.type.value;
+      const values = types.filter((item) =>
+        (!form.elements.cpu_filter.value || String(item.cpu) === form.elements.cpu_filter.value) &&
+        (!form.elements.memory_filter.value || String(item.memory) === form.elements.memory_filter.value));
+      form.elements.type.replaceChildren(...(values.length ? values : [{value:"",label:"没有匹配的规格"}]).map((item) => new Option(item.label,item.value)));
+      if (values.some((item) => item.value === previous)) form.elements.type.value = previous;
+      details();
+    };
+    const updateFilters = () => {
+      for (const [name, key, label, unit] of [["cpu_filter","cpu","全部核数"," 核"],["memory_filter","memory","全部内存"," GB"]]) {
+        const values = [...new Set(types.map((item) => item[key]).filter(Boolean))].sort((a,b) => a-b);
+        form.elements[name].replaceChildren(new Option(label,""), ...values.map((value) => new Option(value+unit,String(value))));
+      }
+      filterTypes();
+    };
+    form.elements.cpu_filter.addEventListener("change", filterTypes);
+    form.elements.memory_filter.addEventListener("change", filterTypes);
+    form.elements.type.addEventListener("change", details);
+    updateFilters();
     form.elements.zone.addEventListener("change", async () => {
       const selected = form.elements.zone.value;
       const submit = form.querySelector('button[type=submit]');
@@ -1307,7 +1336,9 @@ async function instanceForm(reinstallId = "") {
         const [nextTypes, nextSubnets] = await Promise.all([choices("types", selected), choices("subnets", selected)]);
         if (form.elements.zone.value !== selected) return;
         subnets.splice(0, subnets.length, ...nextSubnets);
-        for (const [name, values] of [["type",nextTypes],["subnet",nextSubnets]]) {
+        types.splice(0, types.length, ...nextTypes);
+        updateFilters();
+        for (const [name, values] of [["subnet",nextSubnets]]) {
           form.elements[name].replaceChildren(...(values.length ? values : [{value:"",label:"没有可用选项"}]).map((item) => new Option(item.label,item.value)));
         }
         form.querySelector(".dialog-error").textContent = "";
