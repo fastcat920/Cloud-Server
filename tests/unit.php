@@ -123,6 +123,8 @@ try {
             $data = ['Response' => ['RealBalance' => 123450]];
         } elseif ($action === 'DescribeBillSummary') {
             $data = ['Response' => ['Ready' => 1,'SummaryDetail' => [['RealTotalCost' => '12.30']]]];
+        } elseif ($action === 'DescribeBillSummaryByProduct') {
+            $data = ['Response' => ['Ready'=>1,'SummaryTotal'=>['RealTotalCost'=>'12.30']]];
         } elseif ($action === 'GetBalance') {
             $data = ['RetCode' => 0,'AccountInfo' => ['AmountAvailable' => 1234.5]];
         } else {

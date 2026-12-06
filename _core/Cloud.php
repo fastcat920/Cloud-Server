@@ -230,11 +230,22 @@ final class Cloud
             $balance = $this->rpc($account, 'DescribeAccountBalance', [], service:'billing');
             $amounts = [];
             foreach ([$month,$previous] as $period) {
-                $bill = $this->rpc($account, 'DescribeBillSummary', ['Month' => $period,'GroupType' => 'business'], service:'billing');
+                $international = ($account['site'] ?? 'china') === 'international';
+                $bill = $this->rpc($account, $international ? 'DescribeBillSummary' : 'DescribeBillSummaryByProduct',
+                    ['Month'=>$period]+($international ? ['GroupType'=>'business'] : []), service:'billing');
                 if ((int)($bill['Ready'] ?? 1) === 0) {
                     throw new \RuntimeException('腾讯云账单正在初始化，请稍后重试');
                 }
-                $amounts[] = array_sum(array_map(fn ($r) => $this->number($r['RealTotalCost'] ?? 0), $bill['SummaryDetail'] ?? []));
+                if ($international) {
+                    if (!isset($bill['SummaryDetail']) || !is_array($bill['SummaryDetail'])) throw new \RuntimeException('腾讯云未返回账单汇总，请核对账号站点与账单权限');
+                    $rows = $bill['SummaryDetail'];
+                    foreach ($rows as $row) if (!isset($row['RealTotalCost']) || !is_numeric(str_replace(',', '', (string)$row['RealTotalCost']))) throw new \RuntimeException('腾讯云账单金额缺失，请稍后重试');
+                    $amounts[] = array_sum(array_map(fn ($row) => $this->number($row['RealTotalCost']), $rows));
+                } else {
+                    $total = $bill['SummaryTotal']['RealTotalCost'] ?? null;
+                    if ($total === null || !is_numeric(str_replace(',', '', (string)$total))) throw new \RuntimeException('腾讯云未返回账单总金额，请核对账单权限后重试');
+                    $amounts[] = $this->number($total);
+                }
             }
             return ['balance' => $this->number($balance['RealBalance'] ?? $balance['Balance'] ?? 0) / 100,'currency' => ($account['site'] ?? 'china') === 'international' ? 'USD' : 'CNY','current' => $amounts[0],'previous' => $amounts[1],'synced_at' => time()];
         }
