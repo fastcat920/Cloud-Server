@@ -293,7 +293,7 @@ final class Cloud
             $data = $this->rpc($account, 'DescribeSecurityGroups', ['RegionId'=>$region,'PageNumber'=>$page,'PageSize'=>20], $region);
             $groups = $data['SecurityGroups']['SecurityGroup'] ?? [];
         } elseif ($account['provider'] === 'tencent') {
-            $data = $this->rpc($account, 'DescribeSecurityGroups', ['Offset'=>($page-1)*20,'Limit'=>20], $region, service:'vpc');
+            $data = $this->rpc($account, 'DescribeSecurityGroups', ['Offset'=>(string)(($page-1)*20),'Limit'=>'20'], $region, service:'vpc');
             $groups = $data['SecurityGroupSet'] ?? [];
         } else throw new ApiError('此云厂商暂不支持安全组管理');
         return ['total'=>(int)($data['TotalCount'] ?? count($groups)), 'items'=>array_map(fn ($row)=>[
