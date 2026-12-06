@@ -359,6 +359,43 @@ final class Api
             case 'instances.count':return $this->cloud->instanceCount($this->account(), $this->region());
             case 'security.groups':return $this->cloud->securityGroups($this->account(), $this->region(), max(1,(int)($this->input['page'] ?? 1)));
             case 'security.rules':return $this->cloud->securityGroupRules($this->account(), $this->region(), $this->text('group',100));
+            case 'security.rule.edit':
+                $this->limited('security.rule.edit',15,60);
+                $group = $this->text('group',100);
+                $this->confirmation($group);
+                $rule = [];
+                foreach (['id','direction','cidr','protocol','policy','port','version','description','priority'] as $key) {
+                    $rule[$key] = $this->text($key, $key==='description' ? 255 : 100, !in_array($key,['port','version','description','priority'],true));
+                }
+                if ($rule['priority'] !== '' && (!ctype_digit($rule['priority']) || (int)$rule['priority'] < 1 || (int)$rule['priority'] > 100)) throw new ApiError('优先级须在 1 至 100 之间');
+                if ($rule['priority'] === '') $rule['priority'] = '1';
+                $result = $this->cloud->editSecurityRule($this->account(),$this->region(),$group,$rule);
+                $this->record('security.rule.edit',$group.'/'.$rule['id']);
+                return ['request_id'=>$result['RequestId'] ?? null];
+            case 'instance.create':case 'instance.reinstall':
+                $this->limited('instance.mutation',8,60);
+                $account = $this->account();
+                $region = $this->region();
+                $password = $this->text('password',30);
+                if (strlen($password) < 12) throw new ApiError('登录密码至少 12 位');
+                $image = $this->text('image',100);
+                if ($action==='instance.reinstall') {
+                    $id = $this->text('instance',100);
+                    $this->confirmation($id);
+                    $result = $this->cloud->reinstallInstance($account,$region,$id,$image,$password);
+                    $this->record('instance.reinstall',$account['name'].'/'.$id);
+                    return ['request_id'=>$result['RequestId'] ?? null];
+                }
+                $this->confirmation('确认创建');
+                $options = ['image'=>$image,'password'=>$password];
+                foreach (['zone','type','name','subnet','group','vpc','token'] as $key) {
+                    $options[$key] = $this->text($key, 100, $key!=='vpc' || $account['provider']==='tencent');
+                }
+                $options['disk'] = filter_var($this->input['disk'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>20,'max_range'=>500]]);
+                if (!$options['disk']) throw new ApiError('系统盘大小须在 20 至 500 GiB 之间');
+                $result = $this->cloud->provisionInstance($account,$region,$options);
+                $this->record('instance.create',$account['name'].'/'.$options['name']);
+                return ['request_id'=>$result['RequestId'] ?? null, 'instances'=>$result['InstanceIdSets']['InstanceIdSet'] ?? $result['InstanceIdSet'] ?? []];
             case 'instances':return $this->cloud->instances($this->account(), $this->region(), max(1, (int)($this->input['page'] ?? 1)), $this->text('project', 100, false));
             case 'instance.action':$a = $this->account();
                 $id = $this->text('instance', 100);

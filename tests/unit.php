@@ -1,7 +1,7 @@
 <?php
 
 declare(strict_types=1);
-foreach (['Store','Security','Cloud','Objects','Configs','Plans','Checks','Releases','Gtm','Importer'] as $file) {
+foreach (['Store','Security','Cloud','Objects','Configs','Plans','Checks','Releases','Gtm','Importer','Api'] as $file) {
     require __DIR__.'/../_core/'.$file.'.php';
 }
 use CloudDesk\{Store,Security,Cloud,Http,Objects,Configs,Importer};
@@ -69,6 +69,35 @@ try {
         }
         return ['status' => 200,'body' => '<ListBucketResult><CommonPrefixes><Prefix>目录/</Prefix></CommonPrefixes><Contents><Key>a.txt</Key><Size>5</Size></Contents><NextMarker>a.txt</NextMarker></ListBucketResult>'];
     };
+    $computeOptions = ['name'=>'test','zone'=>'zone-test','type'=>'type-test','image'=>'img-test','subnet'=>'subnet-test','vpc'=>'vpc-test','group'=>'sg-test','disk'=>50,'password'=>'Test-password-123','token'=>'test-client-token'];
+    foreach (['aliyun','tencent'] as $provider) {
+        $account['provider'] = $provider;
+        $cloud->provisionInstance($account, 'test-region', $computeOptions);
+        $request = $requests[array_key_last($requests)];
+        if ($provider === 'aliyun') {
+            parse_str($request['body'], $sent);
+            if (($sent['Amount'] ?? '') !== '1' || ($sent['InstanceChargeType'] ?? '') !== 'PostPaid' || ($sent['ClientToken'] ?? '') !== 'test-client-token') throw new RuntimeException('Aliyun creation mapping');
+        } else {
+            $sent = json_decode($request['body'], true);
+            if ($sent['InstanceCount'] !== 1 || $sent['VirtualPrivateCloud']['SubnetId'] !== 'subnet-test') throw new RuntimeException('Tencent creation mapping');
+            $cloud->reinstallInstance($account,'test-region','ins-test','img-test','Test-password-123');
+            $request = $requests[array_key_last($requests)];
+            if ($request['headers']['X-TC-Action'] !== 'ResetInstance') throw new RuntimeException('Tencent reinstall mapping');
+        }
+        $cloud->editSecurityRule($account,'test-region','sg-test',[
+            'cidr'=>'10.0.0.0/8','protocol'=>'TCP','policy'=>'allow','direction'=>'in','port'=>'80-90',
+            'id'=>$provider==='aliyun'?'sgr-test':'0','version'=>'1','priority'=>'1','description'=>'test',
+        ]);
+        $request = $requests[array_key_last($requests)];
+        if ($provider === 'tencent') {
+            $sent=json_decode($request['body'],true);
+            if ($request['headers']['X-TC-Action'] !== 'ReplaceSecurityGroupPolicy' || count($sent['SecurityGroupPolicySet']['Ingress']) !== 1 || $sent['SecurityGroupPolicySet']['Ingress'][0]['PolicyIndex'] !== 0) throw new RuntimeException('Single Tencent rule replacement');
+        }
+        try {
+            $cloud->editSecurityRule($account,'test-region','sg-test',['cidr'=>'bad','protocol'=>'TCP','policy'=>'allow','direction'=>'in','port'=>'80']);
+            throw new RuntimeException('Invalid CIDR accepted');
+        } catch (CloudDesk\ApiError) {}
+    }
     foreach (['aliyun','tencent','ucloud'] as $provider) {
         $account['provider'] = $provider;
         $result = $cloud->instances($account, 'test-region', 2, 'org-test');

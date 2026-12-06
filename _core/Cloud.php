@@ -311,9 +311,86 @@ final class Cloud
         if ($account['provider'] === 'tencent') {
             $data = $this->rpc($account, 'DescribeSecurityGroupPolicies', ['SecurityGroupId'=>$id], $region, service:'vpc');
             $rules = $data['SecurityGroupPolicySet'] ?? [];
-            return ['入站'=>$rules['Ingress'] ?? [], '出站'=>$rules['Egress'] ?? []];
+            return ['入站'=>$rules['Ingress'] ?? [], '出站'=>$rules['Egress'] ?? [], 'version'=>$rules['Version'] ?? null];
         }
         throw new ApiError('此云厂商暂不支持安全组管理');
+    }
+    public function editSecurityRule(array $account, string $region, string $group, array $rule): array
+    {
+        [$ip, $bits] = array_pad(explode('/', $rule['cidr'], 2), 2, '');
+        $ipv6 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+        if (!filter_var($ip, FILTER_VALIDATE_IP) || !ctype_digit($bits) || (int)$bits > ($ipv6 ? 128 : 32)) {
+            throw new ApiError('请输入有效的 IPv4 或 IPv6 CIDR');
+        }
+        $protocol = $rule['protocol'];
+        if (!in_array($protocol, ['TCP','UDP','ALL'], true) || !in_array($rule['policy'], ['allow','deny'], true) || !in_array($rule['direction'], ['in','out'], true)) throw new ApiError('规则类型无效');
+        $start = $end = 0;
+        if ($protocol !== 'ALL') {
+            if (!preg_match('/^(\d{1,5})(?:-(\d{1,5}))?$/D', $rule['port'], $ports)) throw new ApiError('请输入单个端口或范围，如 80-90');
+            $start = (int)$ports[1];
+            $end = (int)($ports[2] ?? $start);
+            if ($start < 1 || $end < $start || $end > 65535) throw new ApiError('端口范围无效');
+        }
+        $out = $rule['direction'] === 'out';
+        if ($account['provider'] === 'aliyun') {
+            if (!preg_match('/^sgr-[a-z0-9]+$/iD', $rule['id'])) throw new ApiError('规则 ID 无效');
+            $addressField = ($ipv6 ? 'Ipv6' : '').($out ? 'DestCidrIp' : 'SourceCidrIp');
+            return $this->rpc($account, $out ? 'ModifySecurityGroupEgressRule' : 'ModifySecurityGroupRule', [
+                'RegionId'=>$region, 'SecurityGroupId'=>$group, 'SecurityGroupRuleId'=>$rule['id'],
+                'IpProtocol'=>strtolower($protocol), 'PortRange'=>$protocol === 'ALL' ? '-1/-1' : "$start/$end",
+                $addressField=>$rule['cidr'], 'Policy'=>$rule['policy'] === 'allow' ? 'accept' : 'drop',
+                'Priority'=>$rule['priority'], 'Description'=>$rule['description'],
+            ], $region, method:'POST');
+        }
+        if ($account['provider'] === 'tencent') {
+            if (!ctype_digit($rule['id']) || !ctype_digit($rule['version']) || (int)$rule['version'] < 1) throw new ApiError('规则索引或版本无效，请刷新');
+            $policy = [
+                'PolicyIndex'=>(int)$rule['id'], 'Protocol'=>$protocol, 'Port'=>$protocol === 'ALL' ? 'ALL' : ($start === $end ? (string)$start : "$start-$end"),
+                $ipv6 ? 'Ipv6CidrBlock' : 'CidrBlock'=>$rule['cidr'],
+                'Action'=>$rule['policy'] === 'allow' ? 'ACCEPT' : 'DROP', 'PolicyDescription'=>$rule['description'],
+            ];
+            return $this->rpc($account, 'ReplaceSecurityGroupPolicy', [
+                'SecurityGroupId'=>$group, 'SecurityGroupPolicySet'=>['Version'=>$rule['version'], ($out ? 'Egress' : 'Ingress')=>[$policy]],
+            ], $region, service:'vpc');
+        }
+        throw new ApiError('此云厂商暂不支持编辑安全组');
+    }
+
+    public function provisionInstance(array $account, string $region, array $options): array
+    {
+        if ($account['provider'] === 'aliyun') {
+            return $this->rpc($account, 'RunInstances', [
+                'RegionId'=>$region,'ZoneId'=>$options['zone'],'InstanceType'=>$options['type'],
+                'ImageId'=>$options['image'],'InstanceName'=>$options['name'],'VSwitchId'=>$options['subnet'],
+                'SecurityGroupId'=>$options['group'],'InstanceChargeType'=>'PostPaid','Amount'=>1,
+                'InternetMaxBandwidthOut'=>0,'Password'=>$options['password'],'ClientToken'=>$options['token'],
+                'SystemDisk.Size'=>$options['disk'],
+            ], $region, method:'POST');
+        }
+        if ($account['provider'] === 'tencent') {
+            return $this->rpc($account, 'RunInstances', [
+                'Placement'=>['Zone'=>$options['zone']],'InstanceType'=>$options['type'],'ImageId'=>$options['image'],
+                'InstanceName'=>$options['name'],'VirtualPrivateCloud'=>['VpcId'=>$options['vpc'],'SubnetId'=>$options['subnet']],
+                'SecurityGroupIds'=>[$options['group']],'InstanceChargeType'=>'POSTPAID_BY_HOUR','InstanceCount'=>1,
+                'LoginSettings'=>['Password'=>$options['password']],'ClientToken'=>$options['token'],
+                'SystemDisk'=>['DiskSize'=>$options['disk']],
+            ], $region);
+        }
+        throw new ApiError('此云厂商暂不支持创建服务器');
+    }
+
+    public function reinstallInstance(array $account, string $region, string $id, string $image, string $password): array
+    {
+        if ($account['provider'] === 'aliyun') {
+            $data = $this->rpc($account, 'DescribeInstances', ['RegionId'=>$region,'InstanceIds'=>json_encode([$id], JSON_THROW_ON_ERROR)], $region);
+            $instance = $data['Instances']['Instance'][0] ?? [];
+            if (($instance['InstanceId'] ?? '') !== $id || ($instance['Status'] ?? '') !== 'Stopped') throw new ApiError('请先在当前地域停止该 ECS，再重装系统');
+            return $this->rpc($account, 'ReplaceSystemDisk', ['RegionId'=>$region,'InstanceId'=>$id,'ImageId'=>$image,'Password'=>$password], $region, method:'POST');
+        }
+        if ($account['provider'] === 'tencent') {
+            return $this->rpc($account, 'ResetInstance', ['InstanceId'=>$id,'ImageId'=>$image,'LoginSettings'=>['Password'=>$password]], $region);
+        }
+        throw new ApiError('此云厂商暂不支持重装系统');
     }
     public function instanceAction(array $account, string $region, string $id, string $operation, string $project = ''): array
     {
