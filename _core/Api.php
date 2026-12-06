@@ -126,7 +126,7 @@ final class Api
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
         try {
             $write = $method === 'POST';
-            $reads = ['ssl.list','notify.list','boot','overview','regions','instances.count','security.groups','security.rules','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
+            $reads = ['server.options','ssl.list','notify.list','boot','overview','regions','instances.count','security.groups','security.rules','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
             if (!$write && !in_array($action, $reads, true)) {
                 throw new ApiError('此操作需要 POST 请求', 405);
             }
@@ -356,6 +356,7 @@ final class Api
                     throw $e;
                 }
             case 'regions':return $this->cloud->regions($this->account());
+            case 'server.options':return $this->cloud->serverOptions($this->account(),$this->region(),$this->text('section',20),$this->text('zone',60,false));
             case 'instances.count':return $this->cloud->instanceCount($this->account(), $this->region());
             case 'security.groups':return $this->cloud->securityGroups($this->account(), $this->region(), max(1,(int)($this->input['page'] ?? 1)));
             case 'security.rules':return $this->cloud->securityGroupRules($this->account(), $this->region(), $this->text('group',100));
@@ -365,7 +366,7 @@ final class Api
                 $this->confirmation($group);
                 $rule = [];
                 foreach (['id','direction','cidr','protocol','policy','port','version','description','priority'] as $key) {
-                    $rule[$key] = $this->text($key, $key==='description' ? 255 : 100, !in_array($key,['port','version','description','priority'],true));
+                    $rule[$key] = $this->text($key, $key==='description' ? 255 : 100, !in_array($key,['id','port','version','description','priority'],true));
                 }
                 if ($rule['priority'] !== '' && (!ctype_digit($rule['priority']) || (int)$rule['priority'] < 1 || (int)$rule['priority'] > 100)) throw new ApiError('优先级须在 1 至 100 之间');
                 if ($rule['priority'] === '') $rule['priority'] = '1';

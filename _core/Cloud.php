@@ -122,8 +122,8 @@ final class Cloud
         $token = $keys['token'] ?? '';
         $provider = $account['provider'];
         if ($provider === 'aliyun') {
-            $versions = ['ecs' => '2014-05-26','alidns' => '2015-01-09','business' => '2017-12-14','sts' => '2015-04-01'];
-            $host = ['ecs' => 'ecs.aliyuncs.com','alidns' => 'alidns.cn-hangzhou.aliyuncs.com','business' => ($account['site'] ?? 'china') === 'international' ? 'business.ap-southeast-1.aliyuncs.com' : 'business.aliyuncs.com','sts' => 'sts.aliyuncs.com'][$service] ?? throw new \RuntimeException('服务无效');
+            $versions = ['vpc'=>'2016-04-28','ecs' => '2014-05-26','alidns' => '2015-01-09','business' => '2017-12-14','sts' => '2015-04-01'];
+            $host = ['vpc'=>'vpc.aliyuncs.com','ecs' => 'ecs.aliyuncs.com','alidns' => 'alidns.cn-hangzhou.aliyuncs.com','business' => ($account['site'] ?? 'china') === 'international' ? 'business.ap-southeast-1.aliyuncs.com' : 'business.aliyuncs.com','sts' => 'sts.aliyuncs.com'][$service] ?? throw new \RuntimeException('服务无效');
             $query = array_merge(['Format' => 'JSON','Version' => $versions[$service],'AccessKeyId' => $id,'SignatureMethod' => 'HMAC-SHA1','SignatureVersion' => '1.0','SignatureNonce' => bin2hex(random_bytes(16)),'Timestamp' => gmdate('Y-m-d\TH:i:s\Z'),'Action' => $action], $params);
             if ($token) {
                 $query['SecurityToken'] = $token;
@@ -323,9 +323,9 @@ final class Cloud
             throw new ApiError('请输入有效的 IPv4 或 IPv6 CIDR');
         }
         $protocol = $rule['protocol'];
-        if (!in_array($protocol, ['TCP','UDP','ALL'], true) || !in_array($rule['policy'], ['allow','deny'], true) || !in_array($rule['direction'], ['in','out'], true)) throw new ApiError('规则类型无效');
+        if (!in_array($protocol, ['TCP','UDP','ALL','ICMP','ICMPV6','GRE'], true) || !in_array($rule['policy'], ['allow','deny'], true) || !in_array($rule['direction'], ['in','out'], true)) throw new ApiError('规则类型无效');
         $start = $end = 0;
-        if ($protocol !== 'ALL') {
+        if (in_array($protocol, ['TCP','UDP'], true)) {
             if (!preg_match('/^(\d{1,5})(?:-(\d{1,5}))?$/D', $rule['port'], $ports)) throw new ApiError('请输入单个端口或范围，如 80-90');
             $start = (int)$ports[1];
             $end = (int)($ports[2] ?? $start);
@@ -333,27 +333,60 @@ final class Cloud
         }
         $out = $rule['direction'] === 'out';
         if ($account['provider'] === 'aliyun') {
-            if (!preg_match('/^sgr-[a-z0-9]+$/iD', $rule['id'])) throw new ApiError('规则 ID 无效');
+            if ($rule['id'] !== '' && !preg_match('/^sgr-[a-z0-9]+$/iD', $rule['id'])) throw new ApiError('规则 ID 无效');
             $addressField = ($ipv6 ? 'Ipv6' : '').($out ? 'DestCidrIp' : 'SourceCidrIp');
-            return $this->rpc($account, $out ? 'ModifySecurityGroupEgressRule' : 'ModifySecurityGroupRule', [
+            $operation = $rule['id'] === '' ? ($out ? 'AuthorizeSecurityGroupEgress' : 'AuthorizeSecurityGroup') : ($out ? 'ModifySecurityGroupEgressRule' : 'ModifySecurityGroupRule');
+            return $this->rpc($account, $operation, [
                 'RegionId'=>$region, 'SecurityGroupId'=>$group, 'SecurityGroupRuleId'=>$rule['id'],
-                'IpProtocol'=>strtolower($protocol), 'PortRange'=>$protocol === 'ALL' ? '-1/-1' : "$start/$end",
+                'IpProtocol'=>strtolower($protocol), 'PortRange'=>in_array($protocol,['TCP','UDP'],true) ? "$start/$end" : '-1/-1',
                 $addressField=>$rule['cidr'], 'Policy'=>$rule['policy'] === 'allow' ? 'accept' : 'drop',
                 'Priority'=>$rule['priority'], 'Description'=>$rule['description'],
             ], $region, method:'POST');
         }
         if ($account['provider'] === 'tencent') {
-            if (!ctype_digit($rule['id']) || !ctype_digit($rule['version']) || (int)$rule['version'] < 1) throw new ApiError('规则索引或版本无效，请刷新');
+            if (($rule['id'] !== '' && !ctype_digit($rule['id'])) || !ctype_digit($rule['version']) || (int)$rule['version'] < 1) throw new ApiError('规则索引或版本无效，请刷新');
             $policy = [
-                'PolicyIndex'=>(int)$rule['id'], 'Protocol'=>$protocol, 'Port'=>$protocol === 'ALL' ? 'ALL' : ($start === $end ? (string)$start : "$start-$end"),
+                'PolicyIndex'=>(int)$rule['id'], 'Protocol'=>$protocol, 'Port'=>!in_array($protocol,['TCP','UDP'],true) ? 'ALL' : ($start === $end ? (string)$start : "$start-$end"),
                 $ipv6 ? 'Ipv6CidrBlock' : 'CidrBlock'=>$rule['cidr'],
                 'Action'=>$rule['policy'] === 'allow' ? 'ACCEPT' : 'DROP', 'PolicyDescription'=>$rule['description'],
             ];
-            return $this->rpc($account, 'ReplaceSecurityGroupPolicy', [
+            if ($rule['id'] === '') unset($policy['PolicyIndex']);
+            return $this->rpc($account, $rule['id'] === '' ? 'CreateSecurityGroupPolicies' : 'ReplaceSecurityGroupPolicy', [
                 'SecurityGroupId'=>$group, 'SecurityGroupPolicySet'=>['Version'=>$rule['version'], ($out ? 'Egress' : 'Ingress')=>[$policy]],
             ], $region, service:'vpc');
         }
         throw new ApiError('此云厂商暂不支持编辑安全组');
+    }
+
+    public function serverOptions(array $account, string $region, string $section, string $zone): array
+    {
+        $aliyun = $account['provider'] === 'aliyun';
+        if (!$aliyun && $account['provider'] !== 'tencent') throw new ApiError('云厂商不支持');
+        if ($section === 'groups') {
+            $items = [];
+            for ($page=1; $page<=50; ++$page) {
+                $result = $this->securityGroups($account,$region,$page);
+                foreach ($result['items'] as $row) $items[]=['value'=>$row['id'],'label'=>$row['name'] ?: $row['id']];
+                if (count($items)>=$result['total']) return $items;
+            }
+            throw new ApiError('安全组过多，请缩小资源范围');
+        }
+        $specs = $aliyun ? [
+            'zones'=>['DescribeZones',[],['Zones','Zone'],'ZoneId','LocalName'],
+            'images'=>['DescribeImages',['ImageOwnerAlias'=>'system','PageSize'=>100],['Images','Image'],'ImageId','ImageName'],
+            'types'=>['DescribeInstanceTypes',[],['InstanceTypes','InstanceType'],'InstanceTypeId','InstanceTypeId'],
+            'subnets'=>['DescribeVSwitches',['ZoneId'=>$zone,'PageSize'=>50],['VSwitches','VSwitch'],'VSwitchId','VSwitchName'],
+        ] : [
+            'zones'=>['DescribeZones',[],['ZoneSet'],'Zone','ZoneName'],
+            'images'=>['DescribeImages',['Filters'=>[['Name'=>'image-type','Values'=>['PUBLIC_IMAGE']]],'Limit'=>100],['ImageSet'],'ImageId','ImageName'],
+            'types'=>['DescribeZoneInstanceConfigInfos',['Filters'=>[['Name'=>'zone','Values'=>[$zone]]]],['InstanceTypeQuotaSet'],'InstanceType','InstanceTypeName'],
+            'subnets'=>['DescribeSubnets',['Filters'=>[['Name'=>'zone','Values'=>[$zone]]],'Limit'=>'100'],['SubnetSet'],'SubnetId','SubnetName'],
+        ];
+        [$operation,$params,$path,$id,$label] = $specs[$section] ?? throw new ApiError('选项类型无效');
+        $service = $section === 'subnets' ? 'vpc' : 'ecs';
+        $data = $this->rpc($account,$operation,($aliyun ? ['RegionId'=>$region] : [])+$params,$region,service:$service);
+        foreach ($path as $key) $data=$data[$key] ?? [];
+        return array_values(array_map(fn ($row)=>['value'=>$row[$id],'label'=>($row[$label] ?? $row[$id]).' · '.$row[$id], 'vpc'=>$row['VpcId'] ?? ''], $data));
     }
 
     public function provisionInstance(array $account, string $region, array $options): array

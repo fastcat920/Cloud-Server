@@ -120,6 +120,7 @@ const readActions = new Set([
   "boot",
   "overview",
   "regions",
+  "server.options",
   "instances.count",
   "security.groups",
   "security.rules",
@@ -1222,7 +1223,7 @@ function editDns(index, cf) {
     sync();
   }
 }
-function instanceForm(reinstallId = "") {
+async function instanceForm(reinstallId = "") {
   const { account: accountId, region, items } = ctx();
   const provider = account(accountId)?.provider;
   if (!supportsServerTools(accountId) || !region) throw new Error("请先选择云账号和地域");
@@ -1232,24 +1233,32 @@ function instanceForm(reinstallId = "") {
   const expected = row ? row.id : "确认创建";
   const token = crypto.randomUUID();
   const required = "required maxlength=100";
+  const choices = async (section, zone = "") => api("server.options", { account_id:accountId, region, section, zone });
+  const images = await choices("images");
+  const zones = row ? [] : await choices("zones");
+  const groups = row ? [] : await choices("groups");
+  const zone = zones[0]?.value || "";
+  const types = row ? [] : await choices("types", zone);
+  const subnets = row ? [] : await choices("subnets", zone);
+  const choose = (name, label, values) => select(name, label, values.length ? values : [{value:"",label:"没有可用选项"}], values[0]?.value || "", "required");
   modal(
     row ? "重装系统" : "创建服务器",
     row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台按量付费实例。提交会产生费用，实际价格以云厂商账单为准。`,
     `<div class="form-grid">${row ? "" :
       field("name", "实例名称", "", "text", required) +
-      field("zone", "可用区 ID", "", "text", required) +
-      field("type", "实例规格 ID", "", "text", required) +
-      field("subnet", provider === "aliyun" ? "交换机 ID" : "子网 ID", "", "text", required) +
-      (provider === "tencent" ? field("vpc", "VPC ID", "", "text", required) : "") +
-      field("group", "安全组 ID", "", "text", required) +
+      choose("zone", "可用区", zones) +
+      choose("type", "实例规格", types) +
+      choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets) +
+      choose("group", "安全组", groups) +
       field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500")}${
-      field("image", "镜像 ID", "", "text", required)}${
+      choose("image", "系统镜像", images)}${
       field("password", "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}${
       field("confirmation", `输入「${expected}」确认`, "", "text", 'required autocomplete="off"')}</div>`,
     async (form) => {
       if (form.get("confirmation") !== expected) throw new Error("确认内容不一致");
       const result = await api(row ? "instance.reinstall" : "instance.create", {
         ...Object.fromEntries(form), account_id: accountId, region, instance: reinstallId, token,
+        vpc: subnets.find((item) => item.value === form.get("subnet"))?.vpc || "",
       });
       toast([row ? "重装请求已提交" : "创建请求已提交", ...(result.instances || []), result.request_id].filter(Boolean).join(" · "));
       if (route === "servers" && ctx().account === accountId && ctx().region === region) await queryResources();
@@ -1257,6 +1266,27 @@ function instanceForm(reinstallId = "") {
     row ? "确认重装" : "确认创建",
     Boolean(row),
   );
+  if (!row) {
+    const form = document.querySelector("#modal-form");
+    form.elements.zone.addEventListener("change", async () => {
+      const selected = form.elements.zone.value;
+      const submit = form.querySelector('button[type=submit]');
+      submit.disabled = true;
+      try {
+        const [nextTypes, nextSubnets] = await Promise.all([choices("types", selected), choices("subnets", selected)]);
+        if (form.elements.zone.value !== selected) return;
+        subnets.splice(0, subnets.length, ...nextSubnets);
+        for (const [name, values] of [["type",nextTypes],["subnet",nextSubnets]]) {
+          form.elements[name].replaceChildren(...(values.length ? values : [{value:"",label:"没有可用选项"}]).map((item) => new Option(item.label,item.value)));
+        }
+        form.querySelector(".dialog-error").textContent = "";
+      } catch (error) {
+        form.elements.type.replaceChildren();
+        form.elements.subnet.replaceChildren();
+        form.querySelector(".dialog-error").textContent = error.message;
+      } finally { if (form.elements.zone.value === selected) submit.disabled = false; }
+    });
+  }
 }
 
 function securityRuleCards(group, rules, accountId, region) {
@@ -1278,11 +1308,12 @@ function securityRuleCards(group, rules, accountId, region) {
       const advanced = aliyun
         ? rule.SourceGroupId || rule.DestGroupId || rule.SourcePrefixListId || rule.DestPrefixListId || (inbound ? rule.DestCidrIp || rule.Ipv6DestCidrIp : rule.SourceCidrIp || rule.Ipv6SourceCidrIp) || (rule.SourcePortRange && rule.SourcePortRange !== "-1/-1")
         : rule.SecurityGroupId || rule.AddressTemplate || rule.ServiceTemplate;
-      const editable = id != null && (aliyun || Number(rules.version) > 0) && cidr && !advanced && ["TCP", "UDP", "ALL"].includes(protocol);
+      const editable = id != null && (aliyun || Number(rules.version) > 0) && cidr && !advanced && ["TCP", "UDP", "ALL", "ICMP", "ICMPV6", "GRE"].includes(protocol);
       const entry = { group, id, direction, cidr, protocol, port, policy, description, version: rules.version ?? "", priority: rule.Priority ?? 1 };
       return `<fieldset class="gtm-fieldset"><legend>${e(cidr || rule.SecurityGroupId || "高级规则")}</legend><div class="toolbar">${badge(policy === "allow" ? "允许" : "拒绝", policy === "allow" ? "good" : "bad")}${e(protocol)} · ${e(port || "全部端口")}${editable ? button("编辑", "security.rule.edit", { rule: JSON.stringify(entry), account: accountId, region }, "text") : ""}</div>${description ? `<p class="help">${e(description)}</p>` : ""}</fieldset>`;
     }).join("");
-    return `<section><h3>${direction === "in" ? "入站规则" : "出站规则"}</h3>${cards || '<p class="help">暂无规则</p>'}</section>`;
+    const added = {group,id:"",direction,cidr:"0.0.0.0/0",protocol:"TCP",port:"",policy:"allow",description:"",version:rules.version ?? "",priority:1};
+    return `<section><h3>${direction === "in" ? "入站规则" : "出站规则"}</h3>${button("添加规则", "security.rule.edit", {rule:JSON.stringify(added),account:accountId,region}, "text")}${cards || '<p class="help">暂无规则</p>'}</section>`;
   }).join("");
 }
 
@@ -1295,7 +1326,7 @@ const actions = {
     const options = (values) => values.map((value) => ({ value, label: value }));
     modal("编辑安全组规则", `${rule.group} · ${rule.direction === "in" ? "入站" : "出站"}。修改会影响所有使用该安全组的资源。`,
       `<fieldset class="gtm-fieldset"><legend>访问规则</legend><div class="form-grid">${field("cidr", "IP 网段（CIDR）", rule.cidr, "text", "required")}${
-        select("protocol", "协议", options(["TCP","UDP","ALL"]), rule.protocol)}${
+        select("protocol", "协议", options(["TCP","UDP","ALL","ICMP","ICMPV6","GRE"]), rule.protocol)}${
         field("port", "端口或范围（ALL 时忽略）", rule.protocol === "ALL" ? "" : rule.port)}${
         select("policy", "策略", [{ value:"allow", label:"允许" }, { value:"deny", label:"拒绝" }], rule.policy)}${
         isAliyun ? field("priority", "优先级", rule.priority, "number", "min=1 max=100 required") : ""}${
