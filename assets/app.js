@@ -1241,6 +1241,12 @@ async function instanceForm(reinstallId = "") {
   const types = row ? [] : await choices("types", zone);
   const subnets = row ? [] : await choices("subnets", zone);
   const choose = (name, label, values) => select(name, label, values.length ? values : [{value:"",label:"没有可用选项"}], values[0]?.value || "", "required");
+  const imageFamily = (image) => {
+    const name = image.label.toLowerCase();
+    return ["ubuntu","debian","centos","rocky","alma","windows","aliyun","tencent","anolis","opencloudos","fedora","suse"].find((family) => name.includes(family)) || "其他";
+  };
+  const families = [...new Set(images.map(imageFamily))];
+  const imageOptions = () => images.filter((image) => imageFamily(image) === families[0]);
   modal(
     row ? "重装系统" : "创建服务器",
     row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台按量付费实例。提交会产生费用，实际价格以云厂商账单为准。`,
@@ -1251,8 +1257,9 @@ async function instanceForm(reinstallId = "") {
       choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets) +
       choose("group", "安全组", groups) +
       field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500")}${
-      choose("image", "系统镜像", images)}${
-      field("password", "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}${
+      choose("image_family", "系统类型", families.map((name) => ({value:name,label:name}))) + choose("image", "系统版本", imageOptions())}${
+      (row ? '<p class="help">公共镜像重装需要设置登录密码。可填写原密码继续使用。</p>' : "") +
+      field("password", row ? "登录密码（可填写原密码）" : "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}${
       field("confirmation", `输入「${expected}」确认`, "", "text", 'required autocomplete="off"')}</div>`,
     async (form) => {
       if (form.get("confirmation") !== expected) throw new Error("确认内容不一致");
@@ -1266,6 +1273,10 @@ async function instanceForm(reinstallId = "") {
     row ? "确认重装" : "确认创建",
     Boolean(row),
   );
+  const imageForm = document.querySelector("#modal-form");
+  imageForm.elements.image_family.addEventListener("change", () => {
+    imageForm.elements.image.replaceChildren(...images.filter((image) => imageFamily(image) === imageForm.elements.image_family.value).map((image) => new Option(image.label,image.value)));
+  });
   if (!row) {
     const form = document.querySelector("#modal-form");
     form.elements.zone.addEventListener("change", async () => {
@@ -1307,7 +1318,7 @@ function securityRuleCards(group, rules, accountId, region) {
       const id = aliyun ? rule.SecurityGroupRuleId : rule.PolicyIndex;
       const advanced = aliyun
         ? rule.SourceGroupId || rule.DestGroupId || rule.SourcePrefixListId || rule.DestPrefixListId || (inbound ? rule.DestCidrIp || rule.Ipv6DestCidrIp : rule.SourceCidrIp || rule.Ipv6SourceCidrIp) || (rule.SourcePortRange && rule.SourcePortRange !== "-1/-1")
-        : rule.SecurityGroupId || rule.AddressTemplate || rule.ServiceTemplate;
+        : rule.SecurityGroupId || Object.values(rule.AddressTemplate || {}).some(Boolean) || Object.values(rule.ServiceTemplate || {}).some(Boolean);
       const editable = id != null && (aliyun || Number(rules.version) > 0) && cidr && !advanced && ["TCP", "UDP", "ALL", "ICMP", "ICMPV6", "GRE"].includes(protocol);
       const entry = { group, id, direction, cidr, protocol, port, policy, description, version: rules.version ?? "", priority: rule.Priority ?? 1 };
       return `<fieldset class="gtm-fieldset"><legend>${e(cidr || rule.SecurityGroupId || "高级规则")}</legend><div class="toolbar">${badge(policy === "allow" ? "允许" : "拒绝", policy === "allow" ? "good" : "bad")}${e(protocol)} · ${e(port || "全部端口")}${editable ? button("编辑", "security.rule.edit", { rule: JSON.stringify(entry), account: accountId, region }, "text") : ""}</div>${description ? `<p class="help">${e(description)}</p>` : ""}</fieldset>`;
