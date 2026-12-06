@@ -56,6 +56,14 @@ try {
     $cloud = new Cloud($security);
     $objects = new Objects($cloud);
     $requests = [];
+    Http::$transport = fn () => ['status'=>200,'body'=>json_encode(['Response'=>['InstanceTypeQuotaSet'=>[
+        ['InstanceType'=>'S3.SMALL1','Cpu'=>1,'Memory'=>1,'InstanceFamily'=>'S3'],
+        ['InstanceType'=>'S3.SMALL1','Cpu'=>1,'Memory'=>1,'InstanceFamily'=>'S3'],
+    ]]])];
+    $tencent = $account;
+    $tencent['provider'] = 'tencent';
+    $types = $cloud->serverOptions($tencent,'ap-chongqing','types','ap-chongqing-1');
+    verify(count($types)===1 && $types[0]['cpu']===1 && str_contains($types[0]['label'],'1 核 / 1 GB'), 'Tencent Cpu field and unique type labels');
     Http::$transport = function ($method, $url, $headers, $body) use (&$requests) {
         $requests[] = compact('method', 'url', 'headers', 'body');
         if (str_contains($url, 'ecs.aliyuncs.com')) {

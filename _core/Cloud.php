@@ -402,7 +402,7 @@ final class Cloud
             foreach ($data as $row) {
                 $value = $row[$id];
                 if (isset($types[$value])) continue;
-                $cpu = (int)($row['CpuCoreCount'] ?? $row['CPU'] ?? 0);
+                $cpu = (int)($row['CpuCoreCount'] ?? $row['Cpu'] ?? $row['CPU'] ?? 0);
                 $memory = (float)($row['MemorySize'] ?? $row['Memory'] ?? 0);
                 $family = $row['InstanceFamily'] ?? $row['InstanceTypeFamily'] ?? '';
                 $types[$value] = [
