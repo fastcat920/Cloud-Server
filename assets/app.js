@@ -1247,6 +1247,8 @@ async function instanceForm(reinstallId = "") {
   };
   const families = [...new Set(images.map(imageFamily))];
   const imageOptions = () => images.filter((image) => imageFamily(image) === families[0]);
+  let quotedConfig = "";
+  const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image"].map((name) => String(form.get(name) || "")));
   modal(
     row ? "重装系统" : "创建服务器",
     row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台按量付费实例。提交会产生费用，实际价格以云厂商账单为准。`,
@@ -1263,8 +1265,27 @@ async function instanceForm(reinstallId = "") {
       choose("image_family", "系统类型", families.map((name) => ({value:name,label:name}))) + choose("image", "系统版本", imageOptions())}${
       (row ? '<p class="help">公共镜像重装需要设置登录密码。可填写原密码继续使用。</p>' : "") +
       field("password", row ? "登录密码（可填写原密码）" : "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}${
-      field("confirmation", `输入「${expected}」确认`, "", "text", 'required autocomplete="off"')}</div>`,
+      field("confirmation", `输入「${expected}」确认`, "", "text", 'required autocomplete="off"')}</div>${row ? "" : '<div class="notice" id="instance-price" aria-live="polite">请先查询价格</div>'}`,
     async (form) => {
+      const parameters = { ...Object.fromEntries(form), account_id:accountId, region, instance:reinstallId, token, vpc:subnets.find((item) => item.value === form.get("subnet"))?.vpc || "" };
+      const key = pricingKey(form);
+      if (!row && quotedConfig !== key) {
+        const response = await api("instance.quote", parameters);
+        const box = document.querySelector("#instance-price");
+        if (provider === "aliyun") {
+          const price = response.PriceInfo?.Price;
+          if (!price || price.TradePrice == null || !price.Currency) throw new Error("云端没有返回完整价格，请重新询价");
+          box.textContent = `预计费用 ${price.TradePrice} ${price.Currency} / 小时，1 台，实际以账单为准。`;
+        } else {
+          const prices = Object.entries(response.Price || {}).filter(([,value]) => value && typeof value === "object");
+          if (!prices.length || prices.some(([,value]) => value.UnitPriceDiscount == null || !value.ChargeUnit)) throw new Error("云端没有返回完整按量价格，请重新询价");
+          box.textContent = prices.map(([name, value]) => `${name === "InstancePrice" ? "实例及系统盘" : name === "BandwidthPrice" ? "网络" : name}：${value.UnitPriceDiscount} ${response.Price.Currency || (account(accountId)?.site === "international" ? "USD" : "CNY")} / ${value.ChargeUnit}`).join("；");
+        }
+        if (pricingKey(new FormData(document.querySelector("#modal-form"))) !== key) throw new Error("配置已更改，请重新询价");
+        quotedConfig = key;
+        document.querySelector('#modal-form button[type=submit]').textContent = "确认价格并创建";
+        return false;
+      }
       if (form.get("confirmation") !== expected) throw new Error("确认内容不一致");
       const result = await api(row ? "instance.reinstall" : "instance.create", {
         ...Object.fromEntries(form), account_id: accountId, region, instance: reinstallId, token,
@@ -1273,10 +1294,17 @@ async function instanceForm(reinstallId = "") {
       toast([row ? "重装请求已提交" : "创建请求已提交", ...(result.instances || []), result.request_id].filter(Boolean).join(" · "));
       if (route === "servers" && ctx().account === accountId && ctx().region === region) await queryResources();
     },
-    row ? "确认重装" : "确认创建",
+    row ? "确认重装" : "查询价格",
     Boolean(row),
   );
   const imageForm = document.querySelector("#modal-form");
+  if (!row) imageForm.addEventListener("change", () => {
+    if (quotedConfig && pricingKey(new FormData(imageForm)) !== quotedConfig) {
+      quotedConfig = "";
+      imageForm.querySelector("#instance-price").textContent = "配置已更改，请重新查询价格";
+      imageForm.querySelector('button[type=submit]').textContent = "查询价格";
+    }
+  });
   const passwordInput = imageForm.elements.password;
   const passwordBox = document.createElement("div");
   passwordBox.className = "password-control";

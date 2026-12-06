@@ -417,25 +417,32 @@ final class Cloud
         return array_values(array_map(fn ($row)=>['value'=>$row[$id],'label'=>($row[$label] ?? $row[$id]).' · '.$row[$id], 'vpc'=>$row['VpcId'] ?? ''], $data));
     }
 
-    public function provisionInstance(array $account, string $region, array $options): array
+    public function provisionInstance(array $account, string $region, array $options, bool $quote = false): array
     {
         if ($account['provider'] === 'aliyun') {
-            return $this->rpc($account, 'RunInstances', [
+            $params = [
                 'RegionId'=>$region,'ZoneId'=>$options['zone'],'InstanceType'=>$options['type'],
                 'ImageId'=>$options['image'],'InstanceName'=>$options['name'],'VSwitchId'=>$options['subnet'],
                 'SecurityGroupId'=>$options['group'],'InstanceChargeType'=>'PostPaid','Amount'=>1,
                 'InternetMaxBandwidthOut'=>0,'Password'=>$options['password'],'ClientToken'=>$options['token'],
                 'SystemDisk.Size'=>$options['disk'],
-            ], $region, method:'POST');
+            ];
+            if ($quote) {
+                unset($params['Password'],$params['ClientToken'],$params['InstanceChargeType'],$params['Amount']);
+                $params += ['ResourceType'=>'instance','PriceUnit'=>'Hour','Period'=>1,'Amount'=>1];
+            }
+            return $this->rpc($account, $quote ? 'DescribePrice' : 'RunInstances', $params, $region, method:'POST');
         }
         if ($account['provider'] === 'tencent') {
-            return $this->rpc($account, 'RunInstances', [
+            $params = [
                 'Placement'=>['Zone'=>$options['zone']],'InstanceType'=>$options['type'],'ImageId'=>$options['image'],
                 'InstanceName'=>$options['name'],'VirtualPrivateCloud'=>['VpcId'=>$options['vpc'],'SubnetId'=>$options['subnet']],
                 'SecurityGroupIds'=>[$options['group']],'InstanceChargeType'=>'POSTPAID_BY_HOUR','InstanceCount'=>1,
                 'LoginSettings'=>['Password'=>$options['password']],'ClientToken'=>$options['token'],
                 'SystemDisk'=>['DiskSize'=>$options['disk']],
-            ], $region);
+            ];
+            if ($quote) unset($params['LoginSettings'],$params['ClientToken']);
+            return $this->rpc($account, $quote ? 'InquiryPriceRunInstances' : 'RunInstances', $params, $region);
         }
         throw new ApiError('此云厂商暂不支持创建服务器');
     }

@@ -373,12 +373,13 @@ final class Api
                 $result = $this->cloud->editSecurityRule($this->account(),$this->region(),$group,$rule);
                 $this->record('security.rule.edit',$group.'/'.$rule['id']);
                 return ['request_id'=>$result['RequestId'] ?? null];
-            case 'instance.create':case 'instance.reinstall':
+            case 'instance.quote':case 'instance.create':case 'instance.reinstall':
                 $this->limited('instance.mutation',8,60);
                 $account = $this->account();
                 $region = $this->region();
-                $password = $this->text('password',30);
-                if (strlen($password) < 12) throw new ApiError('登录密码至少 12 位');
+                $quoting = $action === 'instance.quote';
+                $password = $this->text('password',30,!$quoting);
+                if (!$quoting && strlen($password) < 12) throw new ApiError('登录密码至少 12 位');
                 $image = $this->text('image',100);
                 if ($action==='instance.reinstall') {
                     $id = $this->text('instance',100);
@@ -387,14 +388,15 @@ final class Api
                     $this->record('instance.reinstall',$account['name'].'/'.$id);
                     return ['request_id'=>$result['RequestId'] ?? null];
                 }
-                $this->confirmation('确认创建');
+                if (!$quoting) $this->confirmation('确认创建');
                 $options = ['image'=>$image,'password'=>$password];
                 foreach (['zone','type','name','subnet','group','vpc','token'] as $key) {
                     $options[$key] = $this->text($key, 100, $key!=='vpc' || $account['provider']==='tencent');
                 }
                 $options['disk'] = filter_var($this->input['disk'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>20,'max_range'=>500]]);
                 if (!$options['disk']) throw new ApiError('系统盘大小须在 20 至 500 GiB 之间');
-                $result = $this->cloud->provisionInstance($account,$region,$options);
+                $result = $this->cloud->provisionInstance($account,$region,$options,$quoting);
+                if ($quoting) return $result;
                 $this->record('instance.create',$account['name'].'/'.$options['name']);
                 return ['request_id'=>$result['RequestId'] ?? null, 'instances'=>$result['InstanceIdSets']['InstanceIdSet'] ?? $result['InstanceIdSet'] ?? []];
             case 'instances':return $this->cloud->instances($this->account(), $this->region(), max(1, (int)($this->input['page'] ?? 1)), $this->text('project', 100, false));

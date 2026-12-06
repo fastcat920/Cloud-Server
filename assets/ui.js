@@ -127,8 +127,8 @@ export function modal(
     btn.disabled = true;
     dialog.querySelector(".dialog-error").textContent = "";
     try {
-      await onSubmit(new FormData(e.target), e.target);
-      dialog.close();
+      const result = await onSubmit(new FormData(e.target), e.target);
+      if (result !== false) dialog.close();
     } catch (error) {
       dialog.querySelector(".dialog-error").innerHTML =
         escape(error.message) + errorDetails(error.details);
