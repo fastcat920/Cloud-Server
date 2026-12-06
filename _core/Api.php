@@ -126,7 +126,7 @@ final class Api
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
         try {
             $write = $method === 'POST';
-            $reads = ['ssl.list','notify.list','boot','overview','regions','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
+            $reads = ['ssl.list','notify.list','boot','overview','regions','instances.count','security.groups','security.rules','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
             if (!$write && !in_array($action, $reads, true)) {
                 throw new ApiError('此操作需要 POST 请求', 405);
             }
@@ -356,6 +356,9 @@ final class Api
                     throw $e;
                 }
             case 'regions':return $this->cloud->regions($this->account());
+            case 'instances.count':return $this->cloud->instanceCount($this->account(), $this->region());
+            case 'security.groups':return $this->cloud->securityGroups($this->account(), $this->region(), max(1,(int)($this->input['page'] ?? 1)));
+            case 'security.rules':return $this->cloud->securityGroupRules($this->account(), $this->region(), $this->text('group',100));
             case 'instances':return $this->cloud->instances($this->account(), $this->region(), max(1, (int)($this->input['page'] ?? 1)), $this->text('project', 100, false));
             case 'instance.action':$a = $this->account();
                 $id = $this->text('instance', 100);

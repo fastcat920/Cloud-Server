@@ -160,7 +160,7 @@ final class Cloud
         }
         if ($provider === 'tencent') {
             $billing = $service === 'billing';
-            $service = $billing ? 'billing' : 'cvm';
+            $service = $billing ? 'billing' : ($service === 'vpc' ? 'vpc' : 'cvm');
             $host = $service.'.tencentcloudapi.com';
             if ($billing && ($account['site'] ?? 'china') === 'international') {
                 $host = 'billing.intl.tencentcloudapi.com';
@@ -182,7 +182,7 @@ final class Cloud
             if ($token) {
                 $headers['X-TC-Token'] = $token;
             }
-            $data = Http::json('POST', 'https://'.$host.'/', $headers, $payload)['Response'] ?? [];
+            $data = Http::json('POST', 'https://'.$host.'/', $headers, $payload, $timeout, $reuse)['Response'] ?? [];
             if (isset($data['Error'])) {
                 throw new \RuntimeException(($data['Error']['Code'] ?? 'Error').'：'.($data['Error']['Message'] ?? '请求失败'));
             }
@@ -275,6 +275,45 @@ final class Cloud
             $rows[] = ['id' => $r['InstanceId'] ?? $r['UHostId'],'name' => $r['InstanceName'] ?? $r['Name'] ?? '未命名','status' => $r['Status'] ?? $r['InstanceState'] ?? $r['State'] ?? '','ip' => implode(', ', $ip),'private_ip' => implode(', ', $p === 'ucloud' ? array_column(array_filter($r['IPSet'] ?? [], fn ($i) => ($i['Type'] ?? '') === 'Private'), 'IP') : ($r['VpcAttributes']['PrivateIpAddress']['IpAddress'] ?? $r['PrivateIpAddresses'] ?? $r['InnerIpAddress']['IpAddress'] ?? [])),'cpu' => $r['Cpu'] ?? $r['CPU'] ?? null,'memory' => isset($r['Memory']) ? $r['Memory'] / ($p === 'tencent' ? 1 : 1024) : null,'zone' => $r['ZoneId'] ?? $r['Placement']['Zone'] ?? $r['Zone'] ?? '','expires' => $r['ExpiredTime'] ?? $r['ExpireTime'] ?? null];
         }
         return ['items' => $rows,'total' => (int)($data['TotalCount'] ?? count($rows))];
+    }
+    public function instanceCount(array $account, string $region): int
+    {
+        if (!in_array($account['provider'], ['aliyun','tencent'], true)) throw new ApiError('此云厂商暂不支持地域统计');
+        $params = $account['provider'] === 'aliyun'
+            ? ['RegionId'=>$region, 'PageNumber'=>1, 'PageSize'=>1]
+            : ['Offset'=>0, 'Limit'=>1];
+        $data = $this->rpc($account, 'DescribeInstances', $params, $region, timeout:8);
+        if (!isset($data['TotalCount']) || !is_numeric($data['TotalCount'])) throw new ApiError('云端未返回实例数量');
+        return (int)$data['TotalCount'];
+    }
+
+    public function securityGroups(array $account, string $region, int $page): array
+    {
+        if ($account['provider'] === 'aliyun') {
+            $data = $this->rpc($account, 'DescribeSecurityGroups', ['RegionId'=>$region,'PageNumber'=>$page,'PageSize'=>20], $region);
+            $groups = $data['SecurityGroups']['SecurityGroup'] ?? [];
+        } elseif ($account['provider'] === 'tencent') {
+            $data = $this->rpc($account, 'DescribeSecurityGroups', ['Offset'=>($page-1)*20,'Limit'=>20], $region, service:'vpc');
+            $groups = $data['SecurityGroupSet'] ?? [];
+        } else throw new ApiError('此云厂商暂不支持安全组管理');
+        return ['total'=>(int)($data['TotalCount'] ?? count($groups)), 'items'=>array_map(fn ($row)=>[
+            'id'=>$row['SecurityGroupId'], 'name'=>$row['SecurityGroupName'] ?? '',
+            'description'=>$row['Description'] ?? $row['SecurityGroupDesc'] ?? '',
+        ], $groups)];
+    }
+
+    public function securityGroupRules(array $account, string $region, string $id): array
+    {
+        if ($account['provider'] === 'aliyun') {
+            $data = $this->rpc($account, 'DescribeSecurityGroupAttribute', ['RegionId'=>$region,'SecurityGroupId'=>$id,'Direction'=>'all'], $region);
+            return $data['Permissions']['Permission'] ?? [];
+        }
+        if ($account['provider'] === 'tencent') {
+            $data = $this->rpc($account, 'DescribeSecurityGroupPolicies', ['SecurityGroupId'=>$id], $region, service:'vpc');
+            $rules = $data['SecurityGroupPolicySet'] ?? [];
+            return ['入站'=>$rules['Ingress'] ?? [], '出站'=>$rules['Egress'] ?? []];
+        }
+        throw new ApiError('此云厂商暂不支持安全组管理');
     }
     public function instanceAction(array $account, string $region, string $id, string $operation, string $project = ''): array
     {

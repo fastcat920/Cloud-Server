@@ -120,6 +120,9 @@ const readActions = new Set([
   "boot",
   "overview",
   "regions",
+  "instances.count",
+  "security.groups",
+  "security.rules",
   "instances",
   "buckets",
   "objects",
@@ -451,6 +454,54 @@ async function loadDomainChoices(cf, accountId) {
     plan: row.plan?.name || "",
   }));
 }
+const supportsServerTools = (id) => ["aliyun", "tencent"].includes(account(id)?.provider);
+
+async function loadServerRegions(c) {
+  const accountId = c.account;
+  const scan = { accountId, options: [] };
+  c.regionScan = scan;
+  const current = () => route === "servers" && ctx() === c && c.regionScan === scan && c.account === accountId;
+  const update = () => {
+    if (!current()) return;
+    const field = document.querySelector("#resource-form [name=region]");
+    if (!field || field.tagName !== "SELECT") return;
+    for (const option of field.options) {
+      const row = scan.options.find((region) => region.id === option.value);
+      if (row) option.textContent = serverRegionLabel(row);
+    }
+  };
+  try {
+    const regions = await api("regions", { account_id: accountId }, { background: true });
+    if (!current()) return;
+    scan.options = regions;
+    render();
+    let index = 0;
+    await Promise.all(Array.from({ length: Math.min(3, regions.length) }, async () => {
+      while (current() && index < regions.length) {
+        const row = regions[index++];
+        try { row.count = await api("instances.count", { account_id: accountId, region: row.id }, { background: true }); }
+        catch { row.count = null; }
+        update();
+      }
+    }));
+    if (current()) {
+      scan.options.sort((a, b) => Number((b.count ?? 0) > 0) - Number((a.count ?? 0) > 0));
+      const field = document.querySelector("#resource-form select[name=region]");
+      if (field) {
+        const selected = field.value;
+        const options = new Map(Array.from(field.options, (option) => [option.value, option]));
+        for (const row of scan.options) if (options.has(row.id)) field.append(options.get(row.id));
+        field.value = selected;
+      }
+    } else if (c.regionScan === scan) {
+      delete c.regionScan;
+    }
+  } catch {
+    if (current()) { scan.error = true; render(); }
+  }
+}
+const serverRegionLabel = (row) => `${row.name} · ${row.count === undefined ? "统计中" : row.count === null ? "未知" : row.count + " 台"}`;
+
 function resourceControls(type, extra = "") {
   const c = ctx(),
     options = accountOptions((a) =>
@@ -460,7 +511,11 @@ function resourceControls(type, extra = "") {
           ? a.provider === "aliyun"
           : a.provider !== "cloudflare",
     );
-  return `<form id="resource-form" class="resource-controls">${select("account_id", "云账号", options, c.account)}${["servers", "storage"].includes(type) ? field("region", "地域", c.region, "text", 'required placeholder="例如 cn-hangzhou"') : ""}${type === "servers" ? field("project", "UCloud 项目 ID（可选）", c.project || "") : ""}${type === "dns" && domainChoices(c).length ? select("domain", "当前域名", domainChoices(c), c.domain || domainChoices(c)[0].value) : ""}${extra}<button type="submit" class="button primary">${icon("refresh")}查询</button></form>`;
+  const regions = type === "servers" && c.regionScan?.accountId === c.account ? c.regionScan.options : [];
+  const regionInput = regions.length
+    ? select("region", "地域", [...regions.map((row) => ({ value: row.id, label: serverRegionLabel(row) })), ...(!regions.some((row) => row.id === c.region) ? [{ value: c.region, label: c.region }] : [])], c.region)
+    : field("region", "地域", c.region, "text", 'required placeholder="例如 cn-hangzhou"');
+  return `<form id="resource-form" class="resource-controls">${select("account_id", "云账号", options, c.account)}${["servers", "storage"].includes(type) ? regionInput : ""}${type === "servers" && account(c.account)?.provider === "ucloud" ? field("project", "UCloud 项目 ID（可选）", c.project || "") : ""}${type === "dns" && domainChoices(c).length ? select("domain", "当前域名", domainChoices(c), c.domain || domainChoices(c)[0].value) : ""}${extra}<button type="submit" class="button primary">${icon("refresh")}查询</button></form>`;
 }
 function resourceError() {
   return ctx().error
@@ -469,11 +524,17 @@ function resourceError() {
 }
 function serversView() {
   const c = ctx();
+  if (supportsServerTools(c.account) && c.regionScan?.accountId !== c.account) {
+    queueMicrotask(() => {
+      if (route === "servers" && ctx() === c && supportsServerTools(c.account) && c.regionScan?.accountId !== c.account) void loadServerRegions(c);
+    });
+  }
   return (
-    pageHead() +
+    pageHead(supportsServerTools(c.account) && c.region ? button("安全组", "security.groups", {}, "", "shield") : "") +
     resourceControls("servers") +
     `<div class="notice">按地域查询授权实例。开关机和重启会改变云端运行状态，提交后请刷新确认结果。</div>` +
     resourceError() +
+    (c.regionScan?.error ? '<div class="notice warn">地域列表读取失败，可以手动输入地域后查询。</div>' : "") +
     panel(
       "实例列表",
       table(
@@ -1160,6 +1221,20 @@ function editDns(index, cf) {
   }
 }
 const actions = {
+  "security.groups": async (d) => {
+    const { account: accountId, region } = ctx();
+    const page = Number(d.page || 1);
+    const result = await api("security.groups", { account_id: accountId, region, page });
+    if (route !== "servers" || ctx().account !== accountId || ctx().region !== region) return;
+    modal("安全组", region, table(["名称", "安全组 ID", "说明", "规则"], result.items.map((row) => [
+      e(row.name), e(row.id), e(row.description), button("查看规则", "security.rules", { id: row.id }, "text"),
+    ])) + `<div class="toolbar">${page > 1 ? button("上一页", "security.groups", { page: page - 1 }, "text") : ""}${page * 20 < result.total ? button("下一页", "security.groups", { page: page + 1 }, "text") : ""}</div>`, async () => {}, "关闭");
+  },
+  "security.rules": async ({ id }) => {
+    const { account: accountId, region } = ctx();
+    const rules = await api("security.rules", { account_id: accountId, region, group: id });
+    if (route === "servers" && ctx().account === accountId && ctx().region === region) showJson("安全组规则", rules);
+  },
   "modal.close": () => dialog.close(),
   refresh: () => refresh(),
   logout: async () => {
@@ -2103,10 +2178,19 @@ document.addEventListener("change", async (event) => {
     if (region) region.value = c.region;
     const bucket = event.target.form.elements.bucket;
     if (bucket) bucket.value = "";
-    if (["dns", "cloudflare"].includes(route)) {
+    if (["dns", "cloudflare", "servers"].includes(route)) {
       render();
       await queryResources();
     }
+  }
+  if (route === "servers" && event.target.matches("#resource-form select[name=region]")) {
+    const c = ctx();
+    c.region = event.target.value;
+    c.page = 1;
+    c.items = [];
+    c.total = 0;
+    render();
+    await queryResources();
   }
   if (
     event.target.closest("#resource-form") &&
