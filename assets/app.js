@@ -1274,6 +1274,26 @@ async function instanceForm(reinstallId = "") {
     Boolean(row),
   );
   const imageForm = document.querySelector("#modal-form");
+  const passwordInput = imageForm.elements.password;
+  const passwordBox = document.createElement("div");
+  passwordBox.className = "password-control";
+  passwordInput.replaceWith(passwordBox);
+  passwordBox.append(passwordInput);
+  const passwordToggle = document.createElement("button");
+  passwordToggle.type = "button";
+  passwordToggle.className = "button text password-toggle";
+  passwordToggle.setAttribute("aria-label", "显示密码");
+  passwordToggle.setAttribute("aria-pressed", "false");
+  passwordToggle.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18" hidden/></svg>';
+  passwordToggle.addEventListener("click", () => {
+    const visible = passwordInput.type === "password";
+    passwordInput.type = visible ? "text" : "password";
+    passwordToggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
+    passwordToggle.title = visible ? "隐藏密码" : "显示密码";
+    passwordToggle.setAttribute("aria-pressed", String(visible));
+    passwordToggle.querySelector(".password-eye-slash").toggleAttribute("hidden", !visible);
+  });
+  passwordBox.append(passwordToggle);
   imageForm.elements.image_family.addEventListener("change", () => {
     imageForm.elements.image.replaceChildren(...images.filter((image) => imageFamily(image) === imageForm.elements.image_family.value).map((image) => new Option(image.label,image.value)));
   });

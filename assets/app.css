@@ -2217,3 +2217,23 @@ body:has(.record-drawer[open]) {
 .notification-panels .button.text.danger {
   color: var(--danger);
 }
+.password-control {
+  position: relative;
+}
+.password-control input {
+  padding-right: 48px;
+}
+.password-control .password-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+}
+.password-eye-slash[hidden] {
+  display: none;
+}
