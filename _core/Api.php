@@ -395,6 +395,12 @@ final class Api
                 }
                 $options['disk'] = filter_var($this->input['disk'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>20,'max_range'=>500]]);
                 if (!$options['disk']) throw new ApiError('系统盘大小须在 20 至 500 GiB 之间');
+                $options['public_ip'] = $this->text('public_ip',3,false) ?: 'no';
+                $options['network_charge'] = $this->text('network_charge',10,false) ?: 'traffic';
+                if (!in_array($options['public_ip'],['yes','no'],true) || !in_array($options['network_charge'],['traffic','bandwidth'],true)) throw new ApiError('公网计费选项无效');
+                $options['bandwidth'] = $options['public_ip']==='yes'
+                    ? filter_var($this->input['bandwidth'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>100]]) : 0;
+                if ($options['public_ip']==='yes' && !$options['bandwidth']) throw new ApiError('公网带宽须为 1 至 100 Mbps');
                 $result = $this->cloud->provisionInstance($account,$region,$options,$quoting);
                 if ($quoting) return $result;
                 $this->record('instance.create',$account['name'].'/'.$options['name']);

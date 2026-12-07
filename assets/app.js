@@ -1248,7 +1248,7 @@ async function instanceForm(reinstallId = "") {
   const families = [...new Set(images.map(imageFamily))];
   const imageOptions = () => images.filter((image) => imageFamily(image) === families[0]);
   let quotedConfig = "";
-  const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image"].map((name) => String(form.get(name) || "")));
+  const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image","public_ip","network_charge","bandwidth"].map((name) => String(form.get(name) || "")));
   modal(
     row ? "重装系统" : "创建服务器",
     row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台按量付费实例。提交会产生费用，实际价格以云厂商账单为准。`,
@@ -1261,7 +1261,10 @@ async function instanceForm(reinstallId = "") {
       '<p class="help" id="instance-spec-details" aria-live="polite"></p>' +
       choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets) +
       choose("group", "安全组", groups) +
-      field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500")}${
+      field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500") +
+      select("public_ip", "公网 IPv4", [{value:"no",label:"不分配"},{value:"yes",label:"分配公网 IP"}], "no") +
+      select("network_charge", "公网计费", [{value:"traffic",label:"按流量计费"},{value:"bandwidth",label:"按带宽计费"}], "traffic") +
+      field("bandwidth", "公网带宽上限（Mbps）", 1, "number", "min=1 max=100")}${
       choose("image_family", "系统类型", families.map((name) => ({value:name,label:name}))) + choose("image", "系统版本", imageOptions())}${
       (row ? '<p class="help">公共镜像重装需要设置登录密码。可填写原密码继续使用。</p>' : "") +
       field("password", row ? "登录密码（可填写原密码）" : "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}${
@@ -1277,10 +1280,13 @@ async function instanceForm(reinstallId = "") {
           if (!price || price.TradePrice == null || !price.Currency) throw new Error("云端没有返回完整价格，请重新询价");
           box.textContent = `预计费用 ${price.TradePrice} ${price.Currency} / 小时，1 台，实际以账单为准。`;
         } else {
-          const prices = Object.entries(response.Price || {}).filter(([,value]) => value && typeof value === "object");
+          const prices = Object.entries(response.Price || {}).filter(([name,value]) => value && typeof value === "object" && (name !== "BandwidthPrice" || form.get("public_ip") === "yes"));
           if (!prices.length || prices.some(([,value]) => value.UnitPriceDiscount == null || !value.ChargeUnit)) throw new Error("云端没有返回完整按量价格，请重新询价");
           box.textContent = prices.map(([name, value]) => `${name === "InstancePrice" ? "实例及系统盘" : name === "BandwidthPrice" ? "网络" : name}：${value.UnitPriceDiscount} ${response.Price.Currency || (account(accountId)?.site === "international" ? "USD" : "CNY")} / ${value.ChargeUnit}`).join("；");
         }
+        box.textContent += form.get("public_ip") === "yes"
+          ? `。公网 IPv4，${form.get("bandwidth")} Mbps 上限，${form.get("network_charge") === "traffic" ? "流量费随实际用量计收" : "按带宽计费"}。`
+          : "。未分配公网 IP，当前报价不包含公网访问。";
         if (pricingKey(new FormData(document.querySelector("#modal-form"))) !== key) throw new Error("配置已更改，请重新询价");
         quotedConfig = key;
         document.querySelector('#modal-form button[type=submit]').textContent = "确认价格并创建";
@@ -1330,6 +1336,14 @@ async function instanceForm(reinstallId = "") {
   });
   if (!row) {
     const form = document.querySelector("#modal-form");
+    const syncNetwork = () => {
+      const enabled = form.elements.public_ip.value === "yes";
+      form.elements.network_charge.disabled = !enabled;
+      form.elements.bandwidth.disabled = !enabled;
+      form.elements.bandwidth.required = enabled;
+    };
+    form.elements.public_ip.addEventListener("change", syncNetwork);
+    syncNetwork();
     const details = () => {
       const selected = types.find((item) => item.value === form.elements.type.value);
       form.querySelector("#instance-spec-details").textContent = selected

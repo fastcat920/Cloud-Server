@@ -419,12 +419,16 @@ final class Cloud
 
     public function provisionInstance(array $account, string $region, array $options, bool $quote = false): array
     {
+        $public = ($options['public_ip'] ?? 'no') === 'yes';
+        $bandwidth = $public ? (int)($options['bandwidth'] ?? 1) : 0;
+        $traffic = ($options['network_charge'] ?? 'traffic') === 'traffic';
         if ($account['provider'] === 'aliyun') {
             $params = [
                 'RegionId'=>$region,'ZoneId'=>$options['zone'],'InstanceType'=>$options['type'],
                 'ImageId'=>$options['image'],'InstanceName'=>$options['name'],'VSwitchId'=>$options['subnet'],
                 'SecurityGroupId'=>$options['group'],'InstanceChargeType'=>'PostPaid','Amount'=>1,
-                'InternetMaxBandwidthOut'=>0,'Password'=>$options['password'],'ClientToken'=>$options['token'],
+                'InternetMaxBandwidthOut'=>$bandwidth,'InternetChargeType'=>$traffic ? 'PayByTraffic' : 'PayByBandwidth',
+                'Password'=>$options['password'],'ClientToken'=>$options['token'],
                 'SystemDisk.Size'=>$options['disk'],
             ];
             if ($quote) {
@@ -440,6 +444,8 @@ final class Cloud
                 'SecurityGroupIds'=>[$options['group']],'InstanceChargeType'=>'POSTPAID_BY_HOUR','InstanceCount'=>1,
                 'LoginSettings'=>['Password'=>$options['password']],'ClientToken'=>$options['token'],
                 'SystemDisk'=>['DiskSize'=>$options['disk']],
+                'InternetAccessible'=>['PublicIpAssigned'=>$public,'InternetMaxBandwidthOut'=>$bandwidth,
+                    'InternetChargeType'=>$traffic ? 'TRAFFIC_POSTPAID_BY_HOUR' : 'BANDWIDTH_POSTPAID_BY_HOUR'],
             ];
             if ($quote) unset($params['LoginSettings'],$params['ClientToken']);
             return $this->rpc($account, $quote ? 'InquiryPriceRunInstances' : 'RunInstances', $params, $region);
