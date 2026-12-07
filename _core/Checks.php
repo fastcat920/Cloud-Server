@@ -44,6 +44,7 @@ final class Checks
         }
         if (isset($data['plans']) !== isset($data['templates'])) throw new ApiError('备份方案和模板不完整');
         foreach ($data['accounts'] as $account) {
+            if (isset($account['note']) && (!is_string($account['note']) || strlen($account['note'])>8000 || preg_match_all('/[\s\S]/u',$account['note'])>2000)) throw new ApiError('备份账号备注格式无效');
             if (!in_array($account['provider'] ?? '',['aliyun','tencent','ucloud','cloudflare'],true) || !is_array($account['credentials'] ?? null) || !is_bool($account['enabled'] ?? null)) throw new ApiError('备份账号格式无效');
         }
         foreach ($data['notification_channels'] ?? [] as $row) {

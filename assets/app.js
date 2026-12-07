@@ -404,9 +404,12 @@ function overviewView() {
     )}</div>`
   );
 }
+let accountSearch = "";
+const accountSearchText = a => [a.name,providers[a.provider],a.site === "international" ? "国际站" : "国内站",a.note || ""].join(" ").toLocaleLowerCase();
 function accountsView() {
   return (
     pageHead(button("添加云账号", "account.edit", {}, "primary", "plus")) +
+    `<label class="account-search">搜索账号<input id="account-search" type="search" value="${e(accountSearch)}" placeholder="搜索名称、云厂商或完整备注" autocomplete="off"></label>` +
     (!state.accounts.length
       ? panel(
           "已连接账号",
@@ -420,9 +423,9 @@ function accountsView() {
       : `<div class="account-grid">${state.accounts
           .map((a) => {
             const bill = a.billing;
-            return `<article class="account-card"><div class="account-top"><div class="account-name">${accountLogo(a)}<div><h3>${e(a.name)}</h3><span class="help">${e(providers[a.provider])} · ${a.site === "international" ? "国际站" : "国内站"}</span></div></div>${badge(a.enabled ? "已启用" : "已停用", a.enabled ? "good" : "")}</div><div class="balance">${bill ? e(new Intl.NumberFormat("zh-CN", { style: "currency", currency: bill.currency }).format(bill.balance)) : "—"}</div><div class="balance-label">${a.provider === "cloudflare" ? "使用 API Token 访问授权域名" : "可用余额 · " + (bill ? date(bill.synced_at) : "尚未查询")}</div>${a.billing_error ? `<div class="notice warn">账单：${e(a.billing_error)}。不影响其他已授权功能。</div>` : ""}<div class="account-meta"><div><label>本月消费</label>${bill ? e(bill.current.toFixed(2)) : "—"}</div><div><label>上月消费</label>${bill ? e(bill.previous.toFixed(2)) : "—"}</div><div><label>配置引用</label>${a.references.length}</div></div><div class="account-actions">${a.provider === "cloudflare" ? button("管理解析", "account.open", { id: a.id, route: "cloudflare" }, "text") : button("查看资源", "account.open", { id: a.id, route: "servers" }, "text")}${a.provider === "cloudflare" ? button("验证", "account.test", { id: a.id }, "text") : button("余额", "account.billing", { id: a.id }, "text")}${a.provider === "tencent" ? button("账单详情", "account.billing.details", { id:a.id }, "text") : ""}${button("编辑", "account.edit", { id: a.id }, "text")}${button("删除", "account.delete", { id: a.id }, "text danger")}</div></article>`;
+            return `<article class="account-card" data-account-search="${e(accountSearchText(a))}" ${accountSearchText(a).includes(accountSearch.toLocaleLowerCase().trim()) ? "" : "hidden"}><div class="account-top"><div class="account-name">${accountLogo(a)}<div><h3>${e(a.name)}</h3><span class="help">${e(providers[a.provider])} · ${a.site === "international" ? "国际站" : "国内站"}</span></div></div>${badge(a.enabled ? "已启用" : "已停用", a.enabled ? "good" : "")}</div>${a.note?.trim() ? `<button type="button" class="account-note-preview" data-action="account.note" data-id="${a.id}" aria-label="查看完整备注">${e(a.note.split(/\r?\n/).find(line=>line.trim())?.trim() || "")}</button>` : ""}<div class="balance">${bill ? e(new Intl.NumberFormat("zh-CN", { style: "currency", currency: bill.currency }).format(bill.balance)) : "—"}</div><div class="balance-label">${a.provider === "cloudflare" ? "使用 API Token 访问授权域名" : "可用余额 · " + (bill ? date(bill.synced_at) : "尚未查询")}</div>${a.billing_error ? `<div class="notice warn">账单：${e(a.billing_error)}。不影响其他已授权功能。</div>` : ""}<div class="account-meta"><div><label>本月消费</label>${bill ? e(bill.current.toFixed(2)) : "—"}</div><div><label>上月消费</label>${bill ? e(bill.previous.toFixed(2)) : "—"}</div><div><label>配置引用</label>${a.references.length}</div></div><div class="account-actions">${a.provider === "cloudflare" ? button("管理解析", "account.open", { id: a.id, route: "cloudflare" }, "text") : button("查看资源", "account.open", { id: a.id, route: "servers" }, "text")}${a.provider === "cloudflare" ? button("验证", "account.test", { id: a.id }, "text") : button("余额", "account.billing", { id: a.id }, "text")}${a.provider === "tencent" ? button("账单详情", "account.billing.details", { id:a.id }, "text") : ""}${button("编辑", "account.edit", { id: a.id }, "text")}${button("删除", "account.delete", { id: a.id }, "text danger")}</div></article>`;
           })
-          .join("")}</div>`)
+          .join("")}</div><p id="account-search-empty" class="help" ${state.accounts.some(a=>accountSearchText(a).includes(accountSearch.toLocaleLowerCase().trim())) ? "hidden" : ""}>没有匹配的账号</p>`)
   );
 }
 function domainChoices(c, cf = false) {
@@ -1067,7 +1070,7 @@ function editAccount(id) {
         { value: "international", label: "国际站" },
       ],
       a?.site || "china",
-    )}${field("key", "AccessKey ID / SecretId / 公钥", "", "password", 'autocomplete="new-password"')}${field("secret", "AccessKey Secret / SecretKey / 私钥", "", "password", 'autocomplete="new-password"')}<div class="span-2">${field("token", "Cloudflare API Token / 临时安全令牌", "", "password", 'autocomplete="new-password"')}</div></div>${check("clear_token", "清除临时令牌（Cloudflare 不适用）")}${check("enabled", "启用此账号", a?.enabled ?? true)}`,
+    )}${field("key", "AccessKey ID / SecretId / 公钥", "", "password", 'autocomplete="new-password"')}${field("secret", "AccessKey Secret / SecretKey / 私钥", "", "password", 'autocomplete="new-password"')}<div class="span-2">${field("token", "Cloudflare API Token / 临时安全令牌", "", "password", 'autocomplete="new-password"')}</div><div class="span-2">${field("note", "备注（最多 2000 字）", a?.note || "", "textarea", 'maxlength="2000" rows="5"')}<p class="help">卡片显示第一行非空备注。请勿填写密码、AccessKey 等敏感凭证。</p></div></div>${check("clear_token", "清除临时令牌（Cloudflare 不适用）")}${check("enabled", "启用此账号", a?.enabled ?? true)}`,
     async (data) => {
       await api("account.save", {
         ...Object.fromEntries(data),
@@ -1563,6 +1566,17 @@ const actions = {
     await api("logout");
     boot = await api("boot");
     auth();
+  },
+  "account.note": ({id}) => {
+    const a=account(id); if (!a?.note) return;
+    modal("账号备注",a.name,field("note","完整备注",a.note,"textarea",'readonly rows="12"') + button("复制备注","account.note.copy",{id},"text"),async()=>{},"关闭");
+    dialog.classList.add("account-note-dialog");
+    dialog.addEventListener("close",()=>dialog.classList.remove("account-note-dialog"),{once:true});
+  },
+  "account.note.copy": async ({id}) => {
+    if (!navigator.clipboard) throw new Error("请在文本框内全选复制，或使用 HTTPS 访问");
+    await navigator.clipboard.writeText(account(id)?.note || "");
+    toast("备注已复制");
   },
   "account.edit": (d) => editAccount(d.id),
   "account.open": async (d) => {
@@ -2675,4 +2689,17 @@ document.addEventListener("drop", (event) => {
 });
 document.addEventListener("dragend", () => {
   draggedConfigPath = null;
+});
+
+document.addEventListener("input", event => {
+  if (event.target.id !== "account-search") return;
+  accountSearch=event.target.value;
+  const term=accountSearch.trim().toLocaleLowerCase();
+  let visible=0;
+  document.querySelectorAll(".account-card[data-account-search]").forEach(card=>{
+    card.hidden=!card.dataset.accountSearch.includes(term);
+    if (!card.hidden) visible++;
+  });
+  const empty=document.querySelector("#account-search-empty");
+  if (empty) empty.hidden=visible>0;
 });

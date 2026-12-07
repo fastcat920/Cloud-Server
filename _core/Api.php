@@ -277,6 +277,8 @@ final class Api
                 return true;
             case 'account.save':
                 $name = $this->text('name', 100);
+                $note = $this->text('note',8000,false);
+                if (preg_match_all('/[\s\S]/u',$note) > 2000) throw new ApiError('备注最多 2000 字');
                 $provider = $this->text('provider', 20);
                 if (!in_array($provider, ['aliyun','tencent','ucloud','cloudflare'], true)) {
                     throw new ApiError('云厂商无效');
@@ -286,7 +288,7 @@ final class Api
                 if (!in_array($site, ['china','international'], true)) {
                     throw new ApiError('站点无效');
                 }
-                return $this->store->transaction(function (array &$s) use ($name, $provider, $id, $site) {
+                return $this->store->transaction(function (array &$s) use ($name, $provider, $id, $site, $note) {
                     $row = $id ? Store::find($s, 'accounts', $id) : ['id' => Store::id($s, 'accounts'),'credentials' => []];
                     if ($id && $row['provider'] !== $provider) {
                         foreach ($s['targets'] as $t) {
@@ -296,7 +298,7 @@ final class Api
                         }
                         $row['credentials'] = [];
                     }
-                    $row = array_merge($row, ['name' => $name,'provider' => $provider,'site' => $site,'enabled' => (bool)($this->input['enabled'] ?? true)]);
+                    $row = array_merge($row, ['name' => $name,'note' => array_key_exists('note',$this->input) ? $note : ($row['note'] ?? ''),'provider' => $provider,'site' => $site,'enabled' => (bool)($this->input['enabled'] ?? true)]);
                     $changed = false;
                     foreach (['key','secret','token'] as $field) {
                         $value = $this->text($field, 4000, false);

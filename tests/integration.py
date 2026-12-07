@@ -38,6 +38,15 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   call('config.check',{'id':1},csrf,422)
   call('config.save',{'id':1,'content':{},'mode':'plain','expected_token':None},csrf,409)
   account_id=call('account.save',{'name':'Testing <script>','provider':'aliyun','enabled':True,'key':'fake-key','secret':'fake-secret'},csrf)['data']
+  note='香港业务主账号\n用途：节点与存储\n<script>alert(1)</script>'
+  call('account.save',{'id':account_id,'name':'Testing <script>','provider':'aliyun','enabled':True,'note':note},csrf)
+  assert call('overview')['data']['accounts'][0]['note']==note
+  call('account.save',{'id':account_id,'name':'Testing <script>','provider':'aliyun','enabled':True},csrf)
+  assert call('overview')['data']['accounts'][0]['note']==note
+  call('account.save',{'id':account_id,'name':'Testing <script>','provider':'aliyun','enabled':True,'note':'中'*2001},csrf,422)
+  call('account.save',{'id':account_id,'name':'Testing <script>','provider':'aliyun','enabled':True,'note':''},csrf)
+  assert call('overview')['data']['accounts'][0]['note']==''
+  call('account.save',{'id':account_id,'name':'Testing <script>','provider':'aliyun','enabled':True,'note':note},csrf)
   overview=call('overview')['data'];assert 'credentials' not in overview['accounts'][0]
   assert 'fake-secret' not in Path(directory,'state.php').read_text()
   target_id=call('target.save',{'account_id':account_id,'name':'Test target','region':'cn-hangzhou','bucket':'test-bucket','key':'config.json','enabled':True},csrf)['data']
@@ -70,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   call('config.save',{'id':2,'content':{'domains':[]},'mode':'xor_base64'},csrf)
   assert call('config.preview',{'id':2},csrf)['data']['payload']
   backup=json.loads(call('backup',{},csrf,binary=True));assert backup['format']=='cloud-desk-v2'
+  assert backup['state']['accounts'][0]['note']==note
   servers=call('instances&account_id='+str(account_id)+'&region=cn-hangzhou')['data'];assert servers['total']==1
   call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'stop','confirmation':'wrong'},csrf,422)
   call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'start','confirmation':'i-native-test'},csrf)
