@@ -160,11 +160,13 @@ final class Cloud
         }
         if ($provider === 'tencent') {
             $billing = $service === 'billing';
-            $service = $billing ? 'billing' : ($service === 'vpc' ? 'vpc' : 'cvm');
+            $partner = $service === 'intlpartnersmgt';
+            $service = $partner ? 'intlpartnersmgt' : ($billing ? 'billing' : ($service === 'vpc' ? 'vpc' : 'cvm'));
             $host = $service.'.tencentcloudapi.com';
             if ($billing && ($account['site'] ?? 'china') === 'international') {
                 $host = 'billing.intl.tencentcloudapi.com';
             }
+            if ($partner) $host = 'intlpartnersmgt.intl.tencentcloudapi.com';
             $timestamp = time();
             $date = gmdate('Y-m-d', $timestamp);
             $payload = json_encode((object)$params, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
@@ -175,7 +177,7 @@ final class Cloud
                 $signKey = hash_hmac('sha256', $part, $signKey, true);
             }
             $signature = hash_hmac('sha256', "TC3-HMAC-SHA256\n$timestamp\n$scope\n".hash('sha256', $canonical), $signKey);
-            $headers = ['Host' => $host,'Content-Type' => 'application/json; charset=utf-8','X-TC-Action' => $action,'X-TC-Timestamp' => (string)$timestamp,'X-TC-Version' => $billing ? '2018-07-09' : '2017-03-12','Authorization' => 'TC3-HMAC-SHA256 Credential='.$id.'/'.$scope.', SignedHeaders=content-type;host;x-tc-action, Signature='.$signature];
+            $headers = ['Host' => $host,'Content-Type' => 'application/json; charset=utf-8','X-TC-Action' => $action,'X-TC-Timestamp' => (string)$timestamp,'X-TC-Version' => $partner ? '2022-09-28' : ($billing ? '2018-07-09' : '2017-03-12'),'Authorization' => 'TC3-HMAC-SHA256 Credential='.$id.'/'.$scope.', SignedHeaders=content-type;host;x-tc-action, Signature='.$signature];
             if ($region) {
                 $headers['X-TC-Region'] = $region;
             }
@@ -236,6 +238,7 @@ final class Cloud
             $balance = $this->rpc($account, 'DescribeAccountBalance', [], service:'billing');
             $amounts = [];
             $details = [];
+            $partnerLast = 0.0;
             foreach ([$month,$previous] as $period) {
                 $bill = $this->rpc($account, 'DescribeBillSummaryByProduct',
                     ['BeginTime'=>$period,'EndTime'=>$period], service:'billing');
@@ -246,14 +249,38 @@ final class Cloud
                 if ($total === null || !is_numeric(str_replace(',', '', (string)$total))) {
                     throw new \RuntimeException('腾讯云未返回 '.$period.' 账单总金额，请核对账单权限后重试（请求编号：'.($bill['RequestId'] ?? '未返回').'）');
                 }
+                $action = 'DescribeBillSummaryByProduct';
+                $endpoint = ($account['site'] ?? 'china') === 'international' ? 'billing.intl.tencentcloudapi.com' : 'billing.tencentcloudapi.com';
+                $partnerError = null;
+                if (($account['site'] ?? 'china') === 'international' && $this->number($total) == 0) {
+                    // Partner customers have a separate L1 ledger. Do not add the two ledgers.
+                    try {
+                        $wait = 1.05 - (microtime(true) - $partnerLast);
+                        if ($wait > 0) usleep((int)($wait * 1000000));
+                        $partnerLast = microtime(true);
+                        $partnerBill = $this->rpc($account,'DescribeBillSummary',['Month'=>$period,'GroupType'=>'product'],service:'intlpartnersmgt');
+                        if (!isset($partnerBill['SummaryDetail']) || !is_array($partnerBill['SummaryDetail'])) throw new \RuntimeException('合作伙伴账单未返回明细');
+                        $partnerTotal = 0.0;
+                        foreach ($partnerBill['SummaryDetail'] as $row) {
+                            if (!isset($row['TotalCost']) || !is_numeric(str_replace(',','',(string)$row['TotalCost']))) throw new \RuntimeException('合作伙伴账单金额格式无效');
+                            $partnerTotal += $this->number($row['TotalCost']);
+                        }
+                        $total = $partnerTotal;
+                        $bill = ['Ready'=>1,'RequestId'=>$partnerBill['RequestId'] ?? '', 'SummaryTotal'=>['TotalCost'=>$total],'SummaryOverview'=>$partnerBill['SummaryDetail']];
+                        $action = 'DescribeBillSummary';
+                        $endpoint = 'intlpartnersmgt.intl.tencentcloudapi.com';
+                    } catch (\RuntimeException $error) {
+                        $partnerError = $error->getMessage();
+                    }
+                }
                 $amounts[] = $this->number($total);
                 $fields = ['RealTotalCost','realTotalCost','TotalCost','CashPayAmount','IncentivePayAmount','VoucherPayAmount','TransferPayAmount'];
                 $details[] = [
-                    'month'=>$period,'action'=>'DescribeBillSummaryByProduct',
-                    'endpoint'=>($account['site'] ?? 'china') === 'international' ? 'billing.intl.tencentcloudapi.com' : 'billing.tencentcloudapi.com',
+                    'month'=>$period,'action'=>$action,'partner_query_error'=>$partnerError,
+                    'endpoint'=>$endpoint,
                     'ready'=>$bill['Ready'],'request_id'=>$bill['RequestId'] ?? '',
                     'total'=>array_intersect_key($bill['SummaryTotal'],array_flip($fields)),
-                    'products'=>array_map(fn ($row)=>array_intersect_key($row,array_flip(array_merge($fields,['BusinessCodeName','BusinessCode','BillMonth']))),$bill['SummaryOverview'] ?? []),
+                    'products'=>array_map(fn ($row)=>array_intersect_key($row,array_flip(array_merge($fields,['BusinessCodeName','BusinessCode','BillMonth','GroupKey','GroupValue']))),$bill['SummaryOverview'] ?? []),
                 ];
             }
             return ['balance' => $this->number($balance['RealBalance'] ?? $balance['Balance'] ?? 0) / 100,'currency' => ($account['site'] ?? 'china') === 'international' ? 'USD' : 'CNY','current' => $amounts[0],'previous' => $amounts[1],'synced_at' => time(),'query_details'=>$details];

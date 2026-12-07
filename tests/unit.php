@@ -218,6 +218,18 @@ try {
     $account['provider']='tencent';
     $account['site']='international';
     verify(abs($cloud->billing($account)['current']-12.3)<0.001,'Tencent international summary');
+    Http::$transport=function($method,$url,$headers,$body) {
+        if ($headers['X-TC-Action']==='DescribeAccountBalance') return ['status'=>200,'body'=>json_encode(['Response'=>['RealBalance'=>30888]])];
+        if ($headers['X-TC-Action']==='DescribeBillSummaryByProduct') return ['status'=>200,'body'=>json_encode(['Response'=>['Ready'=>1,'SummaryTotal'=>['RealTotalCost'=>'0'],'SummaryOverview'=>[]]])];
+        verify($url==='https://intlpartnersmgt.intl.tencentcloudapi.com/' && $headers['X-TC-Version']==='2022-09-28','Partner billing endpoint and API version');
+        verify(str_contains($headers['Authorization'],'/intlpartnersmgt/tc3_request'),'Partner billing signing service');
+        $params=json_decode($body,true);
+        verify($params['GroupType']==='product' && isset($params['Month']),'Partner customer summary parameters');
+        return ['status'=>200,'body'=>json_encode(['Response'=>['RequestId'=>'partner-test','SummaryDetail'=>[['TotalCost'=>'18.70','Business'=>[['TotalCost'=>'999']]],['TotalCost'=>'1.30']]]])];
+    };
+    $bill=$cloud->billing($account);
+    verify(abs($bill['current']-20)<0.001 && abs($bill['previous']-20)<0.001,'Partner total sums product rows without double counting nested business');
+    verify($bill['query_details'][0]['endpoint']==='intlpartnersmgt.intl.tencentcloudapi.com','Diagnostics reflect actual partner source');
     Http::$transport=fn()=>['status'=>200,'body'=>json_encode(['Response'=>['Ready'=>1,'SummaryDetail'=>[]]])];
     try {
         $cloud->billing($account);
