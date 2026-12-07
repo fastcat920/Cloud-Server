@@ -53,6 +53,14 @@ try {
     } catch (RuntimeException $expected) {
     }
     $account = ['id' => 1,'name' => 'test','provider' => 'aliyun','enabled' => true,'site' => 'china','credentials' => ['key' => $security->encrypt('test-id'),'secret' => $security->encrypt('test-secret'),'token' => $security->encrypt('temporary')]];
+    $originalZone = date_default_timezone_get();
+    foreach (['Asia/Shanghai','UTC','America/Los_Angeles'] as $zone) {
+        date_default_timezone_set($zone);
+        foreach (['2026-12-07T18:03:06Z'=>['2026-12','2026-11'],'2026-03-31T12:00:00Z'=>['2026-03','2026-02'],'2027-01-01T00:00:00Z'=>['2027-01','2026-12']] as $date=>$expected) {
+            verify(Cloud::billingPeriods(strtotime($date))===$expected,'Billing periods must not skip months in '.$zone);
+        }
+    }
+    date_default_timezone_set($originalZone);
     $cloud = new Cloud($security);
     $objects = new Objects($cloud);
     $requests = [];

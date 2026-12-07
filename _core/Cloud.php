@@ -209,10 +209,16 @@ final class Cloud
     {
         return (float)str_replace([',',' '], '', (string)$value);
     }
+    public static function billingPeriods(?int $timestamp = null): array
+    {
+        $now = (new \DateTimeImmutable('@'.($timestamp ?? time())))->setTimezone(new \DateTimeZone('UTC'));
+        $start = $now->modify('first day of this month')->setTime(0,0);
+        return [$start->format('Y-m'),$start->modify('-1 month')->format('Y-m')];
+    }
+
     public function billing(array $account): array
     {
-        $month = gmdate('Y-m');
-        $previous = gmdate('Y-m', strtotime('first day of last month'));
+        [$month,$previous] = self::billingPeriods();
         if ($account['provider'] === 'aliyun') {
             $balance = $this->rpc($account, 'QueryAccountBalance', [], service:'business')['Data'] ?? [];
             $amounts = [];
