@@ -361,8 +361,8 @@ final class Api
             case 'security.groups':return $this->cloud->securityGroups($this->account(), $this->region(), max(1,(int)($this->input['page'] ?? 1)));
             case 'security.group.create':
                 $this->limited('security.group.create',10,60);
-                $template = $this->text('template',20);
-                if (!in_array($template,['empty','linux','windows','web'],true)) throw new ApiError('安全组模板无效');
+                $template = $this->text('template',60,false) ?: 'empty';
+                if (array_diff(explode(',',$template),['empty','linux','windows','web'])) throw new ApiError('安全组模板无效');
                 $account = $this->account(); $region = $this->region();
                 $result = $this->cloud->createSecurityGroup($account,$region,$this->text('name',60),$this->text('description',100),$this->text('vpc',100,false),$this->text('token',64));
                 $this->record('security.group.create',$result['id']);
@@ -376,7 +376,7 @@ final class Api
                 $this->limited('security.group.template',10,60);
                 $group = $this->text('group',100);
                 $this->confirmation($group);
-                $this->cloud->applySecurityTemplate($this->account(),$this->region(),$group,$this->text('template',20));
+                $this->cloud->applySecurityTemplate($this->account(),$this->region(),$group,$this->text('template',60));
                 $this->record('security.group.template',$group);
                 return ['ok'=>true];
             case 'security.rules':return $this->cloud->securityGroupRules($this->account(), $this->region(), $this->text('group',100));

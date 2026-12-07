@@ -328,26 +328,40 @@ final class Cloud
 
     public function applySecurityTemplate(array $account, string $region, string $group, string $template): void
     {
-        $ports = match ($template) {
-            'linux'=>[22], 'windows'=>[3389], 'web'=>[80,443],
-            'empty'=>[], default=>throw new ApiError('安全组模板无效'),
-        };
+        $ports = [];
+        foreach (array_unique(explode(',', $template)) as $name) {
+            $ports = array_merge($ports, match ($name) {
+                'linux'=>[22], 'windows'=>[3389], 'web'=>[80,443],
+                'empty'=>[], default=>throw new ApiError('安全组模板无效'),
+            });
+        }
+        $ports = array_values(array_unique($ports));
         if (!$ports) return;
         $existing = $this->securityGroupRules($account,$region,$group);
         if ($account['provider'] === 'tencent') {
-            if (!empty($existing['入站']) || !empty($existing['出站'])) throw new ApiError('安全组已有规则，请使用添加规则，避免重复应用模板');
-            $policy = ['Version'=>(string)($existing['version'] ?? ''),
-                'Ingress'=>array_map(fn ($port)=>['Protocol'=>'TCP','Port'=>(string)$port,'CidrBlock'=>'0.0.0.0/0','Action'=>'ACCEPT','PolicyDescription'=>'Cloud Desk template'], $ports),
-                'Egress'=>[['Protocol'=>'ALL','Port'=>'ALL','CidrBlock'=>'0.0.0.0/0','Action'=>'ACCEPT','PolicyDescription'=>'Cloud Desk outbound']],
-            ];
-            $this->rpc($account,'CreateSecurityGroupPolicies',['SecurityGroupId'=>$group,'SecurityGroupPolicySet'=>$policy],$region,service:'vpc');
+            $ingress = array_map(fn ($port)=>['Protocol'=>'TCP','Port'=>(string)$port,'CidrBlock'=>'0.0.0.0/0','Action'=>'ACCEPT','PolicyDescription'=>'Cloud Desk template'], $ports);
+            $egress = [['Protocol'=>'ALL','Port'=>'ALL','CidrBlock'=>'0.0.0.0/0','Action'=>'ACCEPT','PolicyDescription'=>'Cloud Desk outbound']];
+            foreach (['Ingress'=>$ingress,'Egress'=>$egress] as $direction=>$rules) {
+                if ($direction === 'Egress') $existing = $this->securityGroupRules($account,$region,$group);
+                $current = $existing[$direction === 'Ingress' ? '入站' : '出站'] ?? [];
+                $rules = array_values(array_filter($rules, function ($rule) use ($current) {
+                    foreach ($current as $old) {
+                        if (strtoupper($old['Protocol'] ?? '') === $rule['Protocol'] && (string)($old['Port'] ?? '') === $rule['Port'] && ($old['CidrBlock'] ?? '') === $rule['CidrBlock'] && strtoupper($old['Action'] ?? '') === 'ACCEPT') return false;
+                    }
+                    return true;
+                }));
+                if (!$rules) continue;
+                $policy = [$direction=>$rules];
+                if (!empty($existing['version'])) $policy['Version'] = (string)$existing['version'];
+                try {
+                    $this->rpc($account,'CreateSecurityGroupPolicies',['SecurityGroupId'=>$group,'SecurityGroupPolicySet'=>$policy],$region,service:'vpc');
+                } catch (\Throwable $error) {
+                    throw new ApiError(($direction === 'Ingress' ? '入站' : '出站').'规则添加失败，已完成的规则会保留，可重试补齐：'.$error->getMessage());
+                }
+            }
             return;
         }
         if ($account['provider'] !== 'aliyun') throw new ApiError('云厂商不支持');
-        // Aliyun may supply a default outbound rule; never replace existing rules.
-        foreach ($existing as $rule) {
-            if (($rule['Direction'] ?? 'ingress') !== 'egress') throw new ApiError('安全组已有入站规则，请使用添加规则');
-        }
         foreach ($ports as $port) {
             $this->rpc($account,'AuthorizeSecurityGroup',['RegionId'=>$region,'SecurityGroupId'=>$group,'IpProtocol'=>'tcp','PortRange'=>"$port/$port",'SourceCidrIp'=>'0.0.0.0/0','Policy'=>'accept','Priority'=>1,'Description'=>'Cloud Desk template'],$region,method:'POST');
         }

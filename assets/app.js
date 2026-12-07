@@ -1224,12 +1224,9 @@ function editDns(index, cf) {
   }
 }
 function securityTemplateFields(name = "template", allowEmpty = true) {
-  return select(name, "规则模板", [
-    {value:"linux",label:"Linux：TCP 22（SSH）"},
-    {value:"windows",label:"Windows：TCP 3389（远程桌面）"},
-    {value:"web",label:"网站：TCP 80、443（HTTP / HTTPS）"},
-    ...(allowEmpty ? [{value:"empty",label:"空安全组：手动配置"}] : []),
-  ], "linux") + '<p class="help">非空模板：向所有 IPv4 来源开放所列入站端口，出站允许全部 IPv4 流量。网站模板不开放远程登录端口。IPv6 请另行添加规则。</p>';
+  return `<fieldset class="gtm-fieldset"><legend>规则模板（可多选）</legend>${[
+    ["linux","Linux：TCP 22（SSH）"], ["windows","Windows：TCP 3389（远程桌面）"], ["web","网站：TCP 80、443（HTTP / HTTPS）"],
+  ].map(([value,label]) => `<label style="display:flex;align-items:center;gap:10px;margin:12px 0"><input type="checkbox" name="${e(name)}" value="${value}" ${value === "linux" ? "checked" : ""}>${e(label)}</label>`).join("")}</fieldset><p class="help">所选模板合并端口，向所有 IPv4 来源放行；出站允许全部 IPv4 流量。${allowEmpty ? "全部取消则创建空安全组。" : "至少选择一项。"}IPv6 请另行添加规则。</p>`;
 }
 const subnetsForForm = new WeakMap();
 async function instanceForm(reinstallId = "") {
@@ -1468,7 +1465,7 @@ const actions = {
   "security.group.inline": async (d) => {
     const form = document.querySelector("#modal-form");
     const selected = subnetsForForm.get(form)?.find((item) => item.value === form.elements.subnet.value);
-    const result = await api("security.group.create", { account_id:d.account,region:d.region,token:d.token,template:form.elements.new_group_template.value,name:form.elements.new_group_name.value,description:form.elements.new_group_description.value,vpc:selected?.vpc || "" });
+    const result = await api("security.group.create", { account_id:d.account,region:d.region,token:d.token,template:new FormData(form).getAll("new_group_template").join(",") || "empty",name:form.elements.new_group_name.value,description:form.elements.new_group_description.value,vpc:selected?.vpc || "" });
     if (!form.isConnected) return;
     if (![...form.elements.group.options].some(option => option.value === result.id)) form.elements.group.add(new Option(result.name,result.id));
     const createButton = form.querySelector('[data-action="security.group.inline"]');
@@ -1483,14 +1480,16 @@ const actions = {
     const token = crypto.randomUUID();
     const vpcs = aliyun ? await api("server.options", {account_id:accountId,region,section:"vpcs"}) : [];
     modal("创建安全组", region + " · 按所选模板初始化规则。", field("name","名称","","text","required maxlength=60") + field("description","说明","服务器安全组","text","required maxlength=100") + (aliyun ? select("vpc","专有网络（VPC）",vpcs,vpcs[0]?.value || "") : "") + securityTemplateFields(), async (form) => {
-      const result = await api("security.group.create", {...Object.fromEntries(form),account_id:accountId,region,token});
+      const result = await api("security.group.create", {...Object.fromEntries(form),template:form.getAll("template").join(",") || "empty",account_id:accountId,region,token});
       toast(result.warning || "安全组已创建", Boolean(result.warning));
       setTimeout(() => actions["security.groups"]({}).catch(error => toast(error.message,true)), 0);
     }, "创建");
   },
   "security.group.template": ({id,account:accountId,region}) => {
-    modal("应用规则模板", "向该安全组添加初始规则，会影响所有绑定此安全组的资源。已有入站规则时请使用添加规则。", securityTemplateFields("template",false) + field("confirmation",`输入「${id}」确认`,"","text","required"), async (form) => {
-      await api("security.group.template", {...Object.fromEntries(form),account_id:accountId,region,group:id});
+    modal("应用规则模板", "向该安全组添加初始规则，会影响所有绑定此安全组的资源。保留已有规则，跳过完全相同的规则。", securityTemplateFields("template",false) + field("confirmation",`输入「${id}」确认`,"","text","required"), async (form) => {
+      const template = form.getAll("template").join(",");
+      if (!template) throw new Error("请至少选择一个规则模板");
+      await api("security.group.template", {...Object.fromEntries(form),template,account_id:accountId,region,group:id});
       toast("规则模板已应用");
       setTimeout(() => actions["security.rules"]({id}).catch(error => toast(error.message,true)),0);
     }, "应用模板");
