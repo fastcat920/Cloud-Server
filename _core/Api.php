@@ -359,6 +359,11 @@ final class Api
             case 'server.options':return $this->cloud->serverOptions($this->account(),$this->region(),$this->text('section',20),$this->text('zone',60,false));
             case 'instances.count':return $this->cloud->instanceCount($this->account(), $this->region());
             case 'security.groups':return $this->cloud->securityGroups($this->account(), $this->region(), max(1,(int)($this->input['page'] ?? 1)));
+            case 'security.group.create':
+                $this->limited('security.group.create',10,60);
+                $result = $this->cloud->createSecurityGroup($this->account(),$this->region(),$this->text('name',60),$this->text('description',100),$this->text('vpc',100,false),$this->text('token',64));
+                $this->record('security.group.create',$result['id']);
+                return $result;
             case 'security.rules':return $this->cloud->securityGroupRules($this->account(), $this->region(), $this->text('group',100));
             case 'security.rule.edit':
                 $this->limited('security.rule.edit',15,60);

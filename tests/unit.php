@@ -77,6 +77,32 @@ try {
         }
         return ['status' => 200,'body' => '<ListBucketResult><CommonPrefixes><Prefix>目录/</Prefix></CommonPrefixes><Contents><Key>a.txt</Key><Size>5</Size></Contents><NextMarker>a.txt</NextMarker></ListBucketResult>'];
     };
+    $computeTransport = Http::$transport;
+    Http::$transport = function ($method,$url,$headers,$body) use (&$requests) {
+        $requests[] = compact('method','url','headers','body');
+        return ['status'=>200,'body'=>json_encode(str_contains($url,'tencentcloudapi.com') ? ['Response'=>['SecurityGroup'=>['SecurityGroupId'=>'sg-created']]] : ['SecurityGroupId'=>'sg-created'])];
+    };
+    foreach (['aliyun','tencent'] as $provider) {
+        $account['provider']=$provider;
+        $created=$cloud->createSecurityGroup($account,'test-region','new-group','test description','vpc-test','create-token');
+        verify($created['id']==='sg-created','Created security group ID');
+        $request=$requests[array_key_last($requests)];
+        if ($provider==='aliyun') {
+            parse_str($request['body'],$sent);
+            verify($sent['VpcId']==='vpc-test' && $sent['Action']==='CreateSecurityGroup' && $request['method']==='POST','Aliyun security group creation');
+        } else {
+            $sent=json_decode($request['body'],true);
+            verify($request['headers']['X-TC-Action']==='CreateSecurityGroup' && str_contains($request['url'],'vpc.') && $sent===['GroupName'=>'new-group','GroupDescription'=>'test description'],'Tencent security group creation whitelist');
+        }
+    }
+    $account['provider']='aliyun';
+    $before=count($requests);
+    try {
+        $cloud->createSecurityGroup($account,'test-region','new-group','description','','token');
+        throw new RuntimeException('Missing VPC accepted');
+    } catch (CloudDesk\ApiError) {}
+    verify(count($requests)===$before,'Missing VPC must fail before cloud request');
+    Http::$transport=$computeTransport;
     $computeOptions = ['name'=>'test','zone'=>'zone-test','type'=>'type-test','image'=>'img-test','subnet'=>'subnet-test','vpc'=>'vpc-test','group'=>'sg-test','disk'=>50,'password'=>'Test-password-123','token'=>'test-client-token'];
     foreach (['aliyun','tencent'] as $provider) {
         $account['provider'] = $provider;

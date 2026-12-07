@@ -1223,6 +1223,7 @@ function editDns(index, cf) {
     sync();
   }
 }
+const subnetsForForm = new WeakMap();
 async function instanceForm(reinstallId = "") {
   const { account: accountId, region, items } = ctx();
   const provider = account(accountId)?.provider;
@@ -1263,6 +1264,7 @@ async function instanceForm(reinstallId = "") {
       '<p class="help" id="instance-spec-details" aria-live="polite"></p>' +
       choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets) +
       choose("group", "安全组", groups) +
+      `<fieldset class="gtm-fieldset"><legend>创建安全组</legend>${field("new_group_name", "新安全组名称")}${field("new_group_description", "说明", "服务器安全组")}${button("创建并选中", "security.group.inline", { account:accountId, region, token:crypto.randomUUID() }, "text")}<p class="help">创建后请到安全组配置所需入站、出站规则。</p></fieldset>` +
       field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500") +
       select("public_ip", "公网 IPv4", [{value:"no",label:"不分配"},{value:"yes",label:"分配公网 IP"}], "no") +
       select("network_charge", "公网计费", [{value:"traffic",label:"按流量计费"},{value:"bandwidth",label:"按带宽计费"}], "traffic") +
@@ -1334,6 +1336,7 @@ async function instanceForm(reinstallId = "") {
     Boolean(row),
   );
   const imageForm = document.querySelector("#modal-form");
+  subnetsForForm.set(imageForm, subnets);
   if (!row) imageForm.addEventListener("change", () => {
     if (quotedConfig && pricingKey(new FormData(imageForm)) !== quotedConfig) {
       quotedConfig = "";
@@ -1454,6 +1457,29 @@ function securityRuleCards(group, rules, accountId, region) {
 }
 
 const actions = {
+  "security.group.inline": async (d) => {
+    const form = document.querySelector("#modal-form");
+    const selected = subnetsForForm.get(form)?.find((item) => item.value === form.elements.subnet.value);
+    const result = await api("security.group.create", { account_id:d.account,region:d.region,token:d.token,name:form.elements.new_group_name.value,description:form.elements.new_group_description.value,vpc:selected?.vpc || "" });
+    if (!form.isConnected) return;
+    if (![...form.elements.group.options].some(option => option.value === result.id)) form.elements.group.add(new Option(result.name,result.id));
+    const createButton = form.querySelector('[data-action="security.group.inline"]');
+    if (createButton) createButton.dataset.token = crypto.randomUUID();
+    form.elements.group.value = result.id;
+    form.elements.group.dispatchEvent(new Event("change", {bubbles:true}));
+    toast("安全组已创建并选中，请配置访问规则");
+  },
+  "security.group.create": async () => {
+    const {account:accountId,region} = ctx();
+    const aliyun = account(accountId)?.provider === "aliyun";
+    const token = crypto.randomUUID();
+    const vpcs = aliyun ? await api("server.options", {account_id:accountId,region,section:"vpcs"}) : [];
+    modal("创建安全组", region + " · 创建后请配置所需访问规则。", field("name","名称","","text","required maxlength=60") + field("description","说明","服务器安全组","text","required maxlength=100") + (aliyun ? select("vpc","专有网络（VPC）",vpcs,vpcs[0]?.value || "") : ""), async (form) => {
+      await api("security.group.create", {...Object.fromEntries(form),account_id:accountId,region,token});
+      toast("安全组已创建，请配置访问规则");
+      setTimeout(() => actions["security.groups"]({}), 0);
+    }, "创建");
+  },
   "instance.create": () => instanceForm(),
   "instance.reinstall": ({ id }) => instanceForm(id),
   "security.rule.edit": (d) => {
@@ -1479,7 +1505,7 @@ const actions = {
     if (route !== "servers" || ctx().account !== accountId || ctx().region !== region) return;
     modal("安全组", region, table(["名称", "安全组 ID", "说明", "规则"], result.items.map((row) => [
       e(row.name), e(row.id), e(row.description), button("查看规则", "security.rules", { id: row.id }, "text"),
-    ])) + `<div class="toolbar">${page > 1 ? button("上一页", "security.groups", { page: page - 1 }, "text") : ""}${page * 20 < result.total ? button("下一页", "security.groups", { page: page + 1 }, "text") : ""}</div>`, async () => {}, "关闭");
+    ])) + `<div class="toolbar">${button("创建安全组", "security.group.create", {}, "primary", "plus")}${page > 1 ? button("上一页", "security.groups", { page: page - 1 }, "text") : ""}${page * 20 < result.total ? button("下一页", "security.groups", { page: page + 1 }, "text") : ""}</div>`, async () => {}, "关闭");
   },
   "security.rules": async ({ id }) => {
     const { account: accountId, region } = ctx();

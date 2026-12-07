@@ -312,6 +312,19 @@ final class Cloud
             'description'=>$row['Description'] ?? $row['SecurityGroupDesc'] ?? '',
         ], $groups)];
     }
+    public function createSecurityGroup(array $account, string $region, string $name, string $description, string $vpc, string $token): array
+    {
+        if ($account['provider'] === 'aliyun') {
+            if ($vpc === '') throw new ApiError('请先选择交换机以确定 VPC');
+            $data = $this->rpc($account,'CreateSecurityGroup',['RegionId'=>$region,'VpcId'=>$vpc,'SecurityGroupName'=>$name,'Description'=>$description,'ClientToken'=>$token],$region,method:'POST');
+            $id = $data['SecurityGroupId'] ?? '';
+        } elseif ($account['provider'] === 'tencent') {
+            $data = $this->rpc($account,'CreateSecurityGroup',['GroupName'=>$name,'GroupDescription'=>$description],$region,service:'vpc');
+            $id = $data['SecurityGroup']['SecurityGroupId'] ?? '';
+        } else throw new ApiError('该云厂商暂不支持创建安全组');
+        if ($id === '') throw new ApiError('云端未返回安全组 ID，请刷新列表核对');
+        return ['id'=>$id,'name'=>$name];
+    }
 
     public function securityGroupRules(array $account, string $region, string $id): array
     {
@@ -373,6 +386,15 @@ final class Cloud
     {
         $aliyun = $account['provider'] === 'aliyun';
         if (!$aliyun && $account['provider'] !== 'tencent') throw new ApiError('云厂商不支持');
+        if ($section === 'vpcs' && $aliyun) {
+            $items = [];
+            for ($page=1; $page<=50; ++$page) {
+                $data = $this->rpc($account,'DescribeVpcs',['RegionId'=>$region,'PageNumber'=>$page,'PageSize'=>50],$region,service:'vpc');
+                foreach ($data['Vpcs']['Vpc'] ?? [] as $row) $items[]=['value'=>$row['VpcId'],'label'=>($row['VpcName'] ?: $row['VpcId'])];
+                if (count($items)>=(int)($data['TotalCount'] ?? 0)) return $items;
+            }
+            throw new ApiError('VPC 过多，请缩小资源范围');
+        }
         if ($section === 'groups') {
             $items = [];
             for ($page=1; $page<=50; ++$page) {
