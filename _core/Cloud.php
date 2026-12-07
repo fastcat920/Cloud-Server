@@ -232,7 +232,7 @@ final class Cloud
             foreach ([$month,$previous] as $period) {
                 $international = ($account['site'] ?? 'china') === 'international';
                 $bill = $this->rpc($account, $international ? 'DescribeBillSummary' : 'DescribeBillSummaryByProduct',
-                    ['Month'=>$period]+($international ? ['GroupType'=>'business'] : []), service:'billing');
+                    ($international ? ['Month'=>$period,'GroupType'=>'business'] : ['BeginTime'=>$period,'EndTime'=>$period]), service:'billing');
                 if ((int)($bill['Ready'] ?? 1) === 0) {
                     throw new \RuntimeException('腾讯云账单正在初始化，请稍后重试');
                 }
@@ -242,7 +242,7 @@ final class Cloud
                     foreach ($rows as $row) if (!isset($row['RealTotalCost']) || !is_numeric(str_replace(',', '', (string)$row['RealTotalCost']))) throw new \RuntimeException('腾讯云账单金额缺失，请稍后重试');
                     $amounts[] = array_sum(array_map(fn ($row) => $this->number($row['RealTotalCost']), $rows));
                 } else {
-                    $total = $bill['SummaryTotal']['RealTotalCost'] ?? null;
+                    $total = $bill['SummaryTotal']['RealTotalCost'] ?? $bill['SummaryTotal']['realTotalCost'] ?? null;
                     if ($total === null || !is_numeric(str_replace(',', '', (string)$total))) throw new \RuntimeException('腾讯云未返回账单总金额，请核对账单权限后重试');
                     $amounts[] = $this->number($total);
                 }

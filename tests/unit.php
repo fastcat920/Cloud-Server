@@ -191,9 +191,13 @@ try {
         } elseif ($action === 'DescribeAccountBalance') {
             $data = ['Response' => ['RealBalance' => 123450]];
         } elseif ($action === 'DescribeBillSummary') {
+            $params=json_decode($body,true);
+            verify(isset($params['Month']) && $params['GroupType']==='business','Tencent international billing parameters');
             $data = ['Response' => ['Ready' => 1,'SummaryDetail' => [['RealTotalCost' => '12.30']]]];
         } elseif ($action === 'DescribeBillSummaryByProduct') {
-            $data = ['Response' => ['Ready'=>1,'SummaryTotal'=>['RealTotalCost'=>'12.30']]];
+             $params=json_decode($body,true);
+            verify(isset($params['BeginTime'],$params['EndTime']) && $params['BeginTime']===$params['EndTime'] && !isset($params['Month']), 'Tencent domestic billing month range');
+            $data = ['Response' => ['Ready'=>1,'SummaryTotal'=>['realTotalCost'=>'12.30']]];
         } elseif ($action === 'GetBalance') {
             $data = ['RetCode' => 0,'AccountInfo' => ['AmountAvailable' => 1234.5]];
         } else {
@@ -206,6 +210,9 @@ try {
         $billing = $cloud->billing($account);
         verify(abs($billing['balance'] - 1234.5) < 0.001 && abs($billing['current'] - 12.3) < 0.001, 'Billing units and summary fields '.$provider);
     }
+    $account['provider']='tencent';
+    $account['site']='international';
+    verify(abs($cloud->billing($account)['current']-12.3)<0.001,'Tencent international summary');
     $account['provider'] = 'cloudflare';
     Http::$transport = fn () => ['status' => 200,'body' => '{"success":false,"errors":[{"message":"Permission denied"}]}'];
     try {
