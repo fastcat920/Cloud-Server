@@ -229,6 +229,7 @@ final class Cloud
         if ($account['provider'] === 'tencent') {
             $balance = $this->rpc($account, 'DescribeAccountBalance', [], service:'billing');
             $amounts = [];
+            $details = [];
             foreach ([$month,$previous] as $period) {
                 $bill = $this->rpc($account, 'DescribeBillSummaryByProduct',
                     ['BeginTime'=>$period,'EndTime'=>$period], service:'billing');
@@ -240,8 +241,16 @@ final class Cloud
                     throw new \RuntimeException('腾讯云未返回 '.$period.' 账单总金额，请核对账单权限后重试（请求编号：'.($bill['RequestId'] ?? '未返回').'）');
                 }
                 $amounts[] = $this->number($total);
+                $fields = ['RealTotalCost','realTotalCost','TotalCost','CashPayAmount','IncentivePayAmount','VoucherPayAmount','TransferPayAmount'];
+                $details[] = [
+                    'month'=>$period,'action'=>'DescribeBillSummaryByProduct',
+                    'endpoint'=>($account['site'] ?? 'china') === 'international' ? 'billing.intl.tencentcloudapi.com' : 'billing.tencentcloudapi.com',
+                    'ready'=>$bill['Ready'],'request_id'=>$bill['RequestId'] ?? '',
+                    'total'=>array_intersect_key($bill['SummaryTotal'],array_flip($fields)),
+                    'products'=>array_map(fn ($row)=>array_intersect_key($row,array_flip(array_merge($fields,['BusinessCodeName','BusinessCode','BillMonth']))),$bill['SummaryOverview'] ?? []),
+                ];
             }
-            return ['balance' => $this->number($balance['RealBalance'] ?? $balance['Balance'] ?? 0) / 100,'currency' => ($account['site'] ?? 'china') === 'international' ? 'USD' : 'CNY','current' => $amounts[0],'previous' => $amounts[1],'synced_at' => time()];
+            return ['balance' => $this->number($balance['RealBalance'] ?? $balance['Balance'] ?? 0) / 100,'currency' => ($account['site'] ?? 'china') === 'international' ? 'USD' : 'CNY','current' => $amounts[0],'previous' => $amounts[1],'synced_at' => time(),'query_details'=>$details];
         }
         $balance = $this->rpc($account, 'GetBalance');
         $amounts = [];

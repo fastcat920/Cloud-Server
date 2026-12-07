@@ -420,7 +420,7 @@ function accountsView() {
       : `<div class="account-grid">${state.accounts
           .map((a) => {
             const bill = a.billing;
-            return `<article class="account-card"><div class="account-top"><div class="account-name">${accountLogo(a)}<div><h3>${e(a.name)}</h3><span class="help">${e(providers[a.provider])} · ${a.site === "international" ? "国际站" : "国内站"}</span></div></div>${badge(a.enabled ? "已启用" : "已停用", a.enabled ? "good" : "")}</div><div class="balance">${bill ? e(new Intl.NumberFormat("zh-CN", { style: "currency", currency: bill.currency }).format(bill.balance)) : "—"}</div><div class="balance-label">${a.provider === "cloudflare" ? "使用 API Token 访问授权域名" : "可用余额 · " + (bill ? date(bill.synced_at) : "尚未查询")}</div>${a.billing_error ? `<div class="notice warn">账单：${e(a.billing_error)}。不影响其他已授权功能。</div>` : ""}<div class="account-meta"><div><label>本月消费</label>${bill ? e(bill.current.toFixed(2)) : "—"}</div><div><label>上月消费</label>${bill ? e(bill.previous.toFixed(2)) : "—"}</div><div><label>配置引用</label>${a.references.length}</div></div><div class="account-actions">${a.provider === "cloudflare" ? button("管理解析", "account.open", { id: a.id, route: "cloudflare" }, "text") : button("查看资源", "account.open", { id: a.id, route: "servers" }, "text")}${a.provider === "cloudflare" ? button("验证", "account.test", { id: a.id }, "text") : button("余额", "account.billing", { id: a.id }, "text")}${button("编辑", "account.edit", { id: a.id }, "text")}${button("删除", "account.delete", { id: a.id }, "text danger")}</div></article>`;
+            return `<article class="account-card"><div class="account-top"><div class="account-name">${accountLogo(a)}<div><h3>${e(a.name)}</h3><span class="help">${e(providers[a.provider])} · ${a.site === "international" ? "国际站" : "国内站"}</span></div></div>${badge(a.enabled ? "已启用" : "已停用", a.enabled ? "good" : "")}</div><div class="balance">${bill ? e(new Intl.NumberFormat("zh-CN", { style: "currency", currency: bill.currency }).format(bill.balance)) : "—"}</div><div class="balance-label">${a.provider === "cloudflare" ? "使用 API Token 访问授权域名" : "可用余额 · " + (bill ? date(bill.synced_at) : "尚未查询")}</div>${a.billing_error ? `<div class="notice warn">账单：${e(a.billing_error)}。不影响其他已授权功能。</div>` : ""}<div class="account-meta"><div><label>本月消费</label>${bill ? e(bill.current.toFixed(2)) : "—"}</div><div><label>上月消费</label>${bill ? e(bill.previous.toFixed(2)) : "—"}</div><div><label>配置引用</label>${a.references.length}</div></div><div class="account-actions">${a.provider === "cloudflare" ? button("管理解析", "account.open", { id: a.id, route: "cloudflare" }, "text") : button("查看资源", "account.open", { id: a.id, route: "servers" }, "text")}${a.provider === "cloudflare" ? button("验证", "account.test", { id: a.id }, "text") : button("余额", "account.billing", { id: a.id }, "text")}${a.provider === "tencent" ? button("账单详情", "account.billing.details", { id:a.id }, "text") : ""}${button("编辑", "account.edit", { id: a.id }, "text")}${button("删除", "account.delete", { id: a.id }, "text danger")}</div></article>`;
           })
           .join("")}</div>`)
   );
@@ -1569,9 +1569,14 @@ const actions = {
     route = d.route;
     await queryResources();
   },
+  "account.billing.details": ({id}) => {
+    const bill = account(id)?.billing;
+    if (!bill?.query_details) throw new Error("请先点击余额重新查询，生成账单详情");
+    modal("账单查询详情", "以下为最近查询的云端金额、月份及请求编号，不包含访问密钥。可复制给我们排查。", field("details","查询结果",JSON.stringify({synced_at:date(bill.synced_at),currency:bill.currency,current:bill.current,previous:bill.previous,queries:bill.query_details},null,2),"textarea",'readonly rows="20"'),async()=>{},"关闭");
+  },
   "account.billing": async (d) => {
-    await api("billing", { account_id: d.id });
-    toast("余额与账单已更新");
+    const bill = await api("billing", { account_id: d.id });
+    toast(`查询完成：本月 ${bill.current.toFixed(2)}，上月 ${bill.previous.toFixed(2)} ${bill.currency}`);
     await refresh();
   },
   "account.test": async (d) => {
