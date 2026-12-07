@@ -239,6 +239,7 @@ final class Cloud
             $amounts = [];
             $details = [];
             $partnerLast = 0.0;
+            $partnerKnown = count(array_filter($account['billing']['query_details'] ?? [],fn ($row)=>($row['endpoint'] ?? '') === 'intlpartnersmgt.intl.tencentcloudapi.com')) > 0;
             foreach ([$month,$previous] as $period) {
                 $bill = $this->rpc($account, 'DescribeBillSummaryByProduct',
                     ['BeginTime'=>$period,'EndTime'=>$period], service:'billing');
@@ -255,21 +256,35 @@ final class Cloud
                 if (($account['site'] ?? 'china') === 'international' && $this->number($total) == 0) {
                     // Partner customers have a separate L1 ledger. Do not add the two ledgers.
                     try {
-                        $wait = 1.05 - (microtime(true) - $partnerLast);
-                        if ($wait > 0) usleep((int)($wait * 1000000));
-                        $partnerLast = microtime(true);
-                        $partnerBill = $this->rpc($account,'DescribeBillSummary',['Month'=>$period,'GroupType'=>'product'],service:'intlpartnersmgt');
+                        for ($attempt = 0; $attempt < 3; ++$attempt) {
+                            $wait = 1.2 - (microtime(true) - $partnerLast);
+                            if ($wait > 0) usleep((int)ceil($wait * 1000000));
+                            try {
+                                $partnerBill = $this->rpc($account,'DescribeBillSummary',['Month'=>$period,'GroupType'=>'product'],service:'intlpartnersmgt');
+                                break;
+                            } catch (\RuntimeException $failure) {
+                                if ($attempt === 2 || !str_contains($failure->getMessage(),'RequestLimitExceeded')) throw $failure;
+                            } finally {
+                                // Space requests from completion, not from the previous start time.
+                                $partnerLast = microtime(true);
+                            }
+                        }
                         if (!isset($partnerBill['SummaryDetail']) || !is_array($partnerBill['SummaryDetail'])) throw new \RuntimeException('合作伙伴账单未返回明细');
                         $partnerTotal = 0.0;
                         foreach ($partnerBill['SummaryDetail'] as $row) {
                             if (!isset($row['TotalCost']) || !is_numeric(str_replace(',','',(string)$row['TotalCost']))) throw new \RuntimeException('合作伙伴账单金额格式无效');
                             $partnerTotal += $this->number($row['TotalCost']);
                         }
+                        $partnerKnown = true;
                         $total = $partnerTotal;
                         $bill = ['Ready'=>1,'RequestId'=>$partnerBill['RequestId'] ?? '', 'SummaryTotal'=>['TotalCost'=>$total],'SummaryOverview'=>$partnerBill['SummaryDetail']];
                         $action = 'DescribeBillSummary';
                         $endpoint = 'intlpartnersmgt.intl.tencentcloudapi.com';
                     } catch (\RuntimeException $error) {
+                        // Only non-partner authorization failures may fall back to the ordinary ledger.
+                        if ($partnerKnown || !preg_match('/AuthFailure|UnauthorizedOperation|UnsupportedOperation/', $error->getMessage())) {
+                            throw new \RuntimeException($period.' 合作伙伴账单查询失败，未保存本次零金额，请重试：'.$error->getMessage());
+                        }
                         $partnerError = $error->getMessage();
                     }
                 }

@@ -227,9 +227,29 @@ try {
         verify($params['GroupType']==='product' && isset($params['Month']),'Partner customer summary parameters');
         return ['status'=>200,'body'=>json_encode(['Response'=>['RequestId'=>'partner-test','SummaryDetail'=>[['TotalCost'=>'18.70','Business'=>[['TotalCost'=>'999']]],['TotalCost'=>'1.30']]]])];
     };
+    $partnerTransport=Http::$transport;
+    $partnerAttempts=0;
+    Http::$transport=function($method,$url,$headers,$body) use ($partnerTransport,&$partnerAttempts) {
+        if ($headers['X-TC-Action']==='DescribeBillSummary' && ++$partnerAttempts===2) {
+            return ['status'=>200,'body'=>json_encode(['Response'=>['Error'=>['Code'=>'RequestLimitExceeded','Message'=>'frequency limit 1']]])];
+        }
+        return $partnerTransport($method,$url,$headers,$body);
+    };
     $bill=$cloud->billing($account);
     verify(abs($bill['current']-20)<0.001 && abs($bill['previous']-20)<0.001,'Partner total sums product rows without double counting nested business');
     verify($bill['query_details'][0]['endpoint']==='intlpartnersmgt.intl.tencentcloudapi.com','Diagnostics reflect actual partner source');
+    verify($partnerAttempts===3,'Second month rate limit must retry and recover');
+    Http::$transport=function($method,$url,$headers,$body) use ($partnerTransport) {
+        if ($headers['X-TC-Action']==='DescribeBillSummary') return ['status'=>200,'body'=>json_encode(['Response'=>['Error'=>['Code'=>'RequestLimitExceeded','Message'=>'frequency limit 1']]])];
+        return $partnerTransport($method,$url,$headers,$body);
+    };
+    try {
+        $cloud->billing($account);
+        throw new LogicException('Rate limited bill silently saved as zero');
+    } catch (RuntimeException $error) {
+        verify(str_contains($error->getMessage(),'未保存本次零金额'),'Rate limit exhaustion must fail explicitly');
+    }
+
     Http::$transport=fn()=>['status'=>200,'body'=>json_encode(['Response'=>['Ready'=>1,'SummaryDetail'=>[]]])];
     try {
         $cloud->billing($account);
