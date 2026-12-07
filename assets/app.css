@@ -2237,3 +2237,11 @@ body:has(.record-drawer[open]) {
 .password-eye-slash[hidden] {
   display: none;
 }
+
+.renewal-switch {display:inline-flex;align-items:center;gap:8px;white-space:nowrap;border:0;background:transparent;color:var(--muted);cursor:pointer;padding:8px 0;font:inherit;font-size:13px}
+.renewal-switch>span {display:inline-block;width:34px;height:20px;border-radius:12px;background:#b8c2c7;position:relative;flex-shrink:0}
+.renewal-switch>span::after {content:"";position:absolute;width:14px;height:14px;top:3px;left:3px;border-radius:50%;background:white}
+.renewal-switch[aria-checked="true"] {color:var(--accent)}
+.renewal-switch[aria-checked="true"]>span {background:var(--accent)}
+.renewal-switch[aria-checked="true"]>span::after {left:17px}
+.renewal-switch:disabled {opacity:.5;cursor:wait}

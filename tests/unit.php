@@ -146,6 +146,36 @@ try {
     verify($inbound['Action']==='AuthorizeSecurityGroup' && $inbound['PortRange']==='22/22' && $inbound['SourceCidrIp']==='0.0.0.0/0','Aliyun Linux inbound');
     verify($outbound['Action']==='AuthorizeSecurityGroupEgress' && $outbound['DestCidrIp']==='0.0.0.0/0','Aliyun outbound');
     Http::$transport=$computeTransport;
+    $renewTransport=Http::$transport;
+    foreach (['aliyun','tencent'] as $provider) {
+        $account['provider']=$provider;
+        $renewEnabled=false;
+        Http::$transport=function($method,$url,$headers,$body) use ($provider,&$renewEnabled) {
+            if ($provider==='aliyun') {
+                parse_str(parse_url($url,PHP_URL_QUERY) ?? '',$query); parse_str($body,$sent); $params=$sent+$query;
+                $action=$params['Action'];
+                if ($action==='DescribeInstanceAutoRenewAttribute') $data=['InstanceRenewAttributes'=>['InstanceRenewAttribute'=>[['InstanceId'=>'i-renew','RenewalStatus'=>$renewEnabled ? 'AutoRenewal' : 'Normal','Duration'=>3,'PeriodUnit'=>'Month']]]];
+                elseif ($action==='ModifyInstanceAutoRenewAttribute') {
+                    $renewEnabled=$params['RenewalStatus']==='AutoRenewal';
+                    verify(!$renewEnabled || ($params['Duration']==='3' && $params['PeriodUnit']==='Month'),'Preserve Aliyun renewal duration');
+                    $data=[];
+                } else $data=['Instances'=>['Instance'=>[['InstanceId'=>'i-renew','InstanceChargeType'=>'PrePaid']]]];
+            } else {
+                $params=json_decode($body,true);$action=$headers['X-TC-Action'];
+                if ($action==='ModifyInstancesRenewFlag') {
+                    verify($params['InstanceIds']===['i-renew'],'Only selected instance renewal may change');
+                    $renewEnabled=$params['RenewFlag']==='NOTIFY_AND_AUTO_RENEW';$data=[];
+                } else $data=['InstanceSet'=>[['InstanceId'=>'i-renew','InstanceChargeType'=>'PREPAID','RenewFlag'=>$renewEnabled ? 'NOTIFY_AND_AUTO_RENEW' : 'NOTIFY_AND_MANUAL_RENEW']]];
+                $data=['Response'=>$data];
+            }
+            return ['status'=>200,'body'=>json_encode($data)];
+        };
+        verify($cloud->instances($account,'test-region',1)['items'][0]['auto_renew']===false,'Actual disabled state '.$provider);
+        verify($cloud->setInstanceRenewal($account,'test-region','i-renew',true)['confirmed']===true,'Renewal enabling verified '.$provider);
+        verify($cloud->instances($account,'test-region',1)['items'][0]['auto_renew']===true,'Actual enabled state '.$provider);
+        verify($cloud->setInstanceRenewal($account,'test-region','i-renew',false)['auto_renew']===false,'Renewal disabling verified '.$provider);
+    }
+    Http::$transport=$renewTransport;
     $computeOptions = ['name'=>'test','zone'=>'zone-test','type'=>'type-test','image'=>'img-test','subnet'=>'subnet-test','vpc'=>'vpc-test','group'=>'sg-test','disk'=>50,'password'=>'Test-password-123','token'=>'test-client-token'];
     foreach (['aliyun','tencent'] as $provider) {
         $account['provider'] = $provider;
@@ -160,6 +190,15 @@ try {
             $cloud->reinstallInstance($account,'test-region','ins-test','img-test','Test-password-123');
             $request = $requests[array_key_last($requests)];
             if ($request['headers']['X-TC-Action'] !== 'ResetInstance') throw new RuntimeException('Tencent reinstall mapping');
+        }
+        $cloud->provisionInstance($account,'test-region',$computeOptions+['charge_type'=>'monthly','months'=>3,'auto_renew'=>true]);
+        $renewRequest=$requests[array_key_last($requests)];
+        if ($provider==='aliyun') {
+            parse_str($renewRequest['body'],$sent);
+            verify($sent['AutoRenew']==='true' && $sent['AutoRenewPeriod']==='3','Aliyun creation auto renewal');
+        } else {
+            $sent=json_decode($renewRequest['body'],true);
+            verify($sent['InstanceChargePrepaid']['RenewFlag']==='NOTIFY_AND_AUTO_RENEW','Tencent creation auto renewal');
         }
         $cloud->editSecurityRule($account,'test-region','sg-test',[
             'cidr'=>'10.0.0.0/8','protocol'=>'TCP','policy'=>'allow','direction'=>'in','port'=>'80-90',

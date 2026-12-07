@@ -322,6 +322,44 @@ final class Cloud
         }
         return array_values($rows);
     }
+    private function renewalAttributes(array $account, string $region, array $ids): array
+    {
+        if (!$ids) return [];
+        $data = $this->rpc($account,'DescribeInstanceAutoRenewAttribute',['RegionId'=>$region,'InstanceId'=>implode(',',$ids),'PageSize'=>100],$region);
+        $result = [];
+        foreach ($data['InstanceRenewAttributes']['InstanceRenewAttribute'] ?? [] as $row) $result[$row['InstanceId']]=$row;
+        return $result;
+    }
+    public function setInstanceRenewal(array $account, string $region, string $id, bool $enabled): array
+    {
+        $aliyun = $account['provider'] === 'aliyun';
+        if (!$aliyun && $account['provider'] !== 'tencent') throw new ApiError('此厂商暂不支持自动续费');
+        $data = $this->rpc($account,'DescribeInstances',$aliyun ? ['RegionId'=>$region,'InstanceIds'=>json_encode([$id])] : ['InstanceIds'=>[$id]],$region);
+        $rows = $aliyun ? ($data['Instances']['Instance'] ?? []) : ($data['InstanceSet'] ?? []);
+        $row = $rows[0] ?? [];
+        if (($row['InstanceId'] ?? '') !== $id) throw new ApiError('未找到目标实例，请刷新列表');
+        if (($row['InstanceChargeType'] ?? '') !== ($aliyun ? 'PrePaid' : 'PREPAID')) throw new ApiError('仅包年包月实例支持自动续费');
+        if ($aliyun) {
+            $attributes = $this->renewalAttributes($account,$region,[$id])[$id] ?? [];
+            if (!isset($attributes['RenewalStatus'])) throw new ApiError('无法读取当前续费状态，未提交修改');
+            $params=['RegionId'=>$region,'InstanceId'=>$id,'RenewalStatus'=>$enabled ? 'AutoRenewal' : 'Normal'];
+            if ($enabled) {
+                if ($attributes['RenewalStatus']==='NotRenewal') $this->rpc($account,'ModifyInstanceAutoRenewAttribute',['RegionId'=>$region,'InstanceId'=>$id,'RenewalStatus'=>'Normal'],$region,method:'POST');
+                $params['Duration']=max(1,(int)($attributes['Duration'] ?? 1));
+                $params['PeriodUnit']=($attributes['PeriodUnit'] ?? '') ?: 'Month';
+            }
+            $this->rpc($account,'ModifyInstanceAutoRenewAttribute',$params,$region,method:'POST');
+            $fresh=$this->renewalAttributes($account,$region,[$id])[$id] ?? [];
+            $actual=in_array($fresh['RenewalStatus'] ?? '',['AutoRenewal','Normal','NotRenewal'],true) ? $fresh['RenewalStatus']==='AutoRenewal' : null;
+        } else {
+            $this->rpc($account,'ModifyInstancesRenewFlag',['InstanceIds'=>[$id],'RenewFlag'=>$enabled ? 'NOTIFY_AND_AUTO_RENEW' : 'NOTIFY_AND_MANUAL_RENEW'],$region);
+            $fresh=$this->rpc($account,'DescribeInstances',['InstanceIds'=>[$id]],$region)['InstanceSet'][0] ?? [];
+            $flag=$fresh['RenewFlag'] ?? '';
+            $actual=in_array($flag,['NOTIFY_AND_AUTO_RENEW','NOTIFY_AND_MANUAL_RENEW','DISABLE_NOTIFY_AND_MANUAL_RENEW'],true) ? $flag==='NOTIFY_AND_AUTO_RENEW' : null;
+        }
+        return ['confirmed'=>$actual === $enabled,'auto_renew'=>$actual];
+    }
+
     public function instances(array $account, string $region, int $page, string $project = ''): array
     {
         $p = $account['provider'];
@@ -329,12 +367,25 @@ final class Cloud
         $data = $this->rpc($account, $p === 'ucloud' ? 'DescribeUHostInstance' : 'DescribeInstances', $params, $region);
         $items = $data['Instances']['Instance'] ?? $data['InstanceSet'] ?? $data['UHostSet'] ?? [];
         $rows = [];
+        $renewals = []; $renewalError = '';
+        if ($p === 'aliyun') {
+            $ids=array_column(array_filter($items,fn ($row)=>($row['InstanceChargeType'] ?? '')==='PrePaid'),'InstanceId');
+            try { $renewals=$this->renewalAttributes($account,$region,$ids); }
+            catch (\RuntimeException $error) { $renewalError='续费状态读取失败，请检查权限后刷新'; }
+        }
         foreach ($items as $r) {
             $ip = $r['PublicIpAddress']['IpAddress'] ?? $r['PublicIpAddresses'] ?? [];
             if ($p === 'ucloud') {
                 $ip = array_column(array_filter($r['IPSet'] ?? [], fn ($i) => ($i['Type'] ?? '') !== 'Private'), 'IP');
             }
             $rows[] = ['id' => $r['InstanceId'] ?? $r['UHostId'],'name' => $r['InstanceName'] ?? $r['Name'] ?? '未命名','status' => $r['Status'] ?? $r['InstanceState'] ?? $r['State'] ?? '','ip' => implode(', ', $ip),'private_ip' => implode(', ', $p === 'ucloud' ? array_column(array_filter($r['IPSet'] ?? [], fn ($i) => ($i['Type'] ?? '') === 'Private'), 'IP') : ($r['VpcAttributes']['PrivateIpAddress']['IpAddress'] ?? $r['PrivateIpAddresses'] ?? $r['InnerIpAddress']['IpAddress'] ?? [])),'cpu' => $r['Cpu'] ?? $r['CPU'] ?? null,'memory' => isset($r['Memory']) ? $r['Memory'] / ($p === 'tencent' ? 1 : 1024) : null,'zone' => $r['ZoneId'] ?? $r['Placement']['Zone'] ?? $r['Zone'] ?? '','expires' => $r['ExpiredTime'] ?? $r['ExpireTime'] ?? null];
+            $index=array_key_last($rows);
+            $rows[$index]['renewal_supported']=in_array($p,['aliyun','tencent'],true) && ($r['InstanceChargeType'] ?? '')===($p==='aliyun' ? 'PrePaid' : 'PREPAID');
+            $flag=$p==='aliyun' ? ($renewals[$r['InstanceId']]['RenewalStatus'] ?? '') : ($r['RenewFlag'] ?? '');
+            $known=in_array($flag,$p==='aliyun' ? ['AutoRenewal','Normal','NotRenewal'] : ['NOTIFY_AND_AUTO_RENEW','NOTIFY_AND_MANUAL_RENEW','DISABLE_NOTIFY_AND_MANUAL_RENEW'],true);
+            $rows[$index]['auto_renew']=$known ? in_array($flag,['AutoRenewal','NOTIFY_AND_AUTO_RENEW'],true) : null;
+            $rows[$index]['renewal_error']=$renewalError;
+            $rows[$index]['charge_type']=$r['InstanceChargeType'] ?? '';
         }
         return ['items' => $rows,'total' => (int)($data['TotalCount'] ?? count($rows))];
     }
@@ -548,9 +599,9 @@ final class Cloud
                 'Password'=>$options['password'],'ClientToken'=>$options['token'],
                 'SystemDisk.Size'=>$options['disk'],
             ];
-            if ($prepaid) $params = array_replace($params, ['InstanceChargeType'=>'PrePaid','Period'=>$months,'PeriodUnit'=>'Month']);
+            if ($prepaid) $params = array_replace($params, ['InstanceChargeType'=>'PrePaid','Period'=>$months,'PeriodUnit'=>'Month','AutoRenew'=>!empty($options['auto_renew']) ? 'true' : 'false','AutoRenewPeriod'=>$months]);
             if ($quote) {
-                unset($params['Password'],$params['ClientToken'],$params['InstanceChargeType'],$params['Amount']);
+                unset($params['Password'],$params['ClientToken'],$params['InstanceChargeType'],$params['Amount'],$params['AutoRenew'],$params['AutoRenewPeriod']);
                 $params = array_replace($params, ['ResourceType'=>'instance','PriceUnit'=>$prepaid ? 'Month' : 'Hour','Period'=>$prepaid ? $months : 1,'Amount'=>1,'ChargeType'=>$prepaid ? 'PrePaid' : 'PostPaid']);
             }
             return $this->rpc($account, $quote ? 'DescribePrice' : 'RunInstances', $params, $region, method:'POST');
@@ -567,7 +618,7 @@ final class Cloud
             ];
             if ($prepaid) {
                 $params['InstanceChargeType'] = 'PREPAID';
-                $params['InstanceChargePrepaid'] = ['Period'=>$months,'RenewFlag'=>'NOTIFY_AND_MANUAL_RENEW'];
+                $params['InstanceChargePrepaid'] = ['Period'=>$months,'RenewFlag'=>!empty($options['auto_renew']) ? 'NOTIFY_AND_AUTO_RENEW' : 'NOTIFY_AND_MANUAL_RENEW'];
                 if (!$traffic) $params['InternetAccessible']['InternetChargeType'] = 'BANDWIDTH_PREPAID';
             }
             if ($quote) unset($params['LoginSettings'],$params['ClientToken']);

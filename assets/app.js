@@ -541,7 +541,7 @@ function serversView() {
     panel(
       "实例列表",
       table(
-        ["服务器", "运行状态", "IP 地址", "配置", "可用区", "到期时间", "操作"],
+        ["服务器", "运行状态", "IP 地址", "配置", "可用区", "到期时间", "自动续费", "操作"],
         c.items.map((r) => [
           `<strong>${e(r.name)}</strong><span class="secondary mono">${e(r.id)}</span>`,
           badge(r.status, /Running|RUNNING/.test(r.status) ? "good" : ""),
@@ -549,6 +549,7 @@ function serversView() {
           e(`${r.cpu ?? "—"} 核 / ${r.memory ?? "—"} GB`),
           e(r.zone),
           e(date(r.expires)),
+          r.renewal_supported ? (typeof r.auto_renew === "boolean" ? `<button type="button" class="renewal-switch" role="switch" aria-checked="${r.auto_renew}" aria-label="${e(r.name)} 自动续费" data-action="instance.renewal" data-id="${e(r.id)}"><span></span>${r.auto_renew ? "已开启" : "已关闭"}</button>` : `<span title="${e(r.renewal_error || "云端未返回状态，请刷新")}">状态未知</span>`) : e(r.charge_type === "PostPaid" || r.charge_type === "POSTPAID_BY_HOUR" ? "按量计费" : "不适用"),
           `<div class="toolbar">${button("开机", "instance.action", { id: r.id, operation: "start" }, "text")}${button("关机", "instance.action", { id: r.id, operation: "stop" }, "text")}${button("重启", "instance.action", { id: r.id, operation: "reboot" }, "text")}${supportsServerTools(c.account) ? button("重装系统", "instance.reinstall", { id: r.id }, "text danger") : ""}</div>`,
         ]),
       ),
@@ -1261,6 +1262,7 @@ async function instanceForm(reinstallId = "") {
     `<div class="form-grid">${row ? "" :
       field("name", "实例名称", "", "text", required) +
       select("charge_type", "实例计费", [{value:"hourly",label:"按量付费"},{value:"monthly",label:"包月"}], "hourly") +
+      `<div id="create-auto-renew">${check("auto_renew", "到期自动续费（按所选购买时长续费并扣款）")}</div>` +
       select("months", "购买时长", [1,2,3,6,12].map((value) => ({value,label:value + " 个月"})), 1) +
       choose("zone", "可用区", zones) +
       select("cpu_filter", "CPU 核数", [{value:"",label:"全部核数"}]) +
@@ -1376,6 +1378,8 @@ async function instanceForm(reinstallId = "") {
     const form = document.querySelector("#modal-form");
     const syncNetwork = () => {
       form.elements.months.disabled = form.elements.charge_type.value !== "monthly";
+      form.elements.auto_renew.disabled = form.elements.months.disabled;
+      form.querySelector("#create-auto-renew").hidden = form.elements.months.disabled;
       const enabled = form.elements.public_ip.value === "yes";
       form.elements.network_charge.disabled = !enabled;
       form.elements.bandwidth.disabled = !enabled;
@@ -1506,6 +1510,16 @@ const actions = {
       toast("规则模板已应用");
       setTimeout(() => actions["security.rules"]({id}).catch(error => toast(error.message,true)),0);
     }, "应用模板");
+  },
+  "instance.renewal": ({id}) => {
+    const c=ctx(); const row=c.items.find(item=>item.id===id);
+    if (!row || typeof row.auto_renew !== "boolean") throw new Error("请刷新读取真实续费状态");
+    const accountId=c.account, region=c.region, enabled=!row.auto_renew;
+    confirm(enabled ? "开启自动续费" : "关闭自动续费", enabled ? "到期将由云厂商自动续费并扣款。腾讯云按原购买周期；阿里云沿用现有续费周期，未设置时为 1 个月。" : "关闭后需要手动续费，请留意实例到期时间。",id,async()=>{
+      const result=await api("instance.renewal",{account_id:accountId,region,instance:id,enabled,confirmation:id});
+      await queryResources();
+      toast(result.confirmed ? "云端已确认自动续费设置" : "已提交，云端状态尚未确认，请稍后刷新",!result.confirmed);
+    });
   },
   "instance.create": () => instanceForm(),
   "instance.reinstall": ({ id }) => instanceForm(id),

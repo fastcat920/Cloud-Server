@@ -435,6 +435,7 @@ final class Api
                 if (!$options['disk']) throw new ApiError('系统盘大小须在 20 至 500 GiB 之间');
                 $options['public_ip'] = $this->text('public_ip',3,false) ?: 'no';
                 $options['charge_type'] = $this->text('charge_type',10,false) ?: 'hourly';
+                $options['auto_renew'] = $options['charge_type']==='monthly' && in_array($this->input['auto_renew'] ?? false,[true,'on'],true);
                 $options['months'] = (int)($this->input['months'] ?? 1);
                 if (!in_array($options['charge_type'],['hourly','monthly'],true) || !in_array($options['months'],[1,2,3,6,12],true)) throw new ApiError('实例计费周期无效');
                 $options['network_charge'] = $this->text('network_charge',10,false) ?: 'traffic';
@@ -447,6 +448,14 @@ final class Api
                 $this->record('instance.create',$account['name'].'/'.$options['name']);
                 return ['request_id'=>$result['RequestId'] ?? null, 'instances'=>$result['InstanceIdSets']['InstanceIdSet'] ?? $result['InstanceIdSet'] ?? []];
             case 'instances':return $this->cloud->instances($this->account(), $this->region(), max(1, (int)($this->input['page'] ?? 1)), $this->text('project', 100, false));
+            case 'instance.renewal':
+                $this->limited('instance.renewal',10,60);
+                $id=$this->text('instance',100);
+                $this->confirmation($id);
+                if (!is_bool($this->input['enabled'] ?? null)) throw new ApiError('自动续费状态无效');
+                $result=$this->cloud->setInstanceRenewal($this->account(),$this->region(),$id,$this->input['enabled']);
+                $this->record('instance.renewal',$id);
+                return $result;
             case 'instance.action':$a = $this->account();
                 $id = $this->text('instance', 100);
                 $this->confirmation($id);
