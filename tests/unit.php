@@ -102,6 +102,38 @@ try {
         throw new RuntimeException('Missing VPC accepted');
     } catch (CloudDesk\ApiError) {}
     verify(count($requests)===$before,'Missing VPC must fail before cloud request');
+    $templateRequests=[];
+    Http::$transport=function ($method,$url,$headers,$body) use (&$templateRequests) {
+        $templateRequests[]=compact('method','url','headers','body');
+        if (($headers['X-TC-Action'] ?? '') === 'DescribeSecurityGroupPolicies') return ['status'=>200,'body'=>json_encode(['Response'=>['SecurityGroupPolicySet'=>['Version'=>'7','Ingress'=>[],'Egress'=>[]]]])];
+        return ['status'=>200,'body'=>json_encode(str_contains($url,'tencentcloudapi.com') ? ['Response'=>['RequestId'=>'test']] : ['Permissions'=>['Permission'=>[]]])];
+    };
+    $account['provider']='tencent';
+    $cloud->applySecurityTemplate($account,'test-region','sg-test','web');
+    $sent=json_decode($templateRequests[1]['body'],true);
+    verify($templateRequests[1]['headers']['X-TC-Action']==='CreateSecurityGroupPolicies','Templates must add rules rather than replace');
+    verify(array_column($sent['SecurityGroupPolicySet']['Ingress'],'Port')===['80','443'] && $sent['SecurityGroupPolicySet']['Version']==='7','Web template ports and concurrency version');
+    verify($sent['SecurityGroupPolicySet']['Egress'][0]['Protocol']==='ALL','Template outbound rule');
+    $before=count($templateRequests);
+    $cloud->applySecurityTemplate($account,'test-region','sg-test','empty');
+    verify(count($templateRequests)===$before,'Empty template must not write rules');
+    try {
+        $cloud->applySecurityTemplate($account,'test-region','sg-test','invalid');
+        throw new RuntimeException('Invalid template accepted');
+    } catch (CloudDesk\ApiError) {}
+    $account['provider']='aliyun';
+    $templateRequests=[];
+    $cloud->applySecurityTemplate($account,'test-region','sg-test','linux');
+    parse_str($templateRequests[1]['body'],$inbound);
+    parse_str($templateRequests[2]['body'],$outbound);
+    verify($inbound['Action']==='AuthorizeSecurityGroup' && $inbound['PortRange']==='22/22' && $inbound['SourceCidrIp']==='0.0.0.0/0','Aliyun Linux inbound');
+    verify($outbound['Action']==='AuthorizeSecurityGroupEgress' && $outbound['DestCidrIp']==='0.0.0.0/0','Aliyun outbound');
+    Http::$transport=fn()=>['status'=>200,'body'=>json_encode(['Response'=>['SecurityGroupPolicySet'=>['Version'=>'8','Ingress'=>[['Protocol'=>'TCP','Port'=>'8080']]]]])];
+    $account['provider']='tencent';
+    try {
+        $cloud->applySecurityTemplate($account,'test-region','sg-test','linux');
+        throw new RuntimeException('Template applied over existing rules');
+    } catch (CloudDesk\ApiError) {}
     Http::$transport=$computeTransport;
     $computeOptions = ['name'=>'test','zone'=>'zone-test','type'=>'type-test','image'=>'img-test','subnet'=>'subnet-test','vpc'=>'vpc-test','group'=>'sg-test','disk'=>50,'password'=>'Test-password-123','token'=>'test-client-token'];
     foreach (['aliyun','tencent'] as $provider) {

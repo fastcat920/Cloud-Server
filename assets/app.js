@@ -1223,6 +1223,14 @@ function editDns(index, cf) {
     sync();
   }
 }
+function securityTemplateFields(name = "template", allowEmpty = true) {
+  return select(name, "规则模板", [
+    {value:"linux",label:"Linux：TCP 22（SSH）"},
+    {value:"windows",label:"Windows：TCP 3389（远程桌面）"},
+    {value:"web",label:"网站：TCP 80、443（HTTP / HTTPS）"},
+    ...(allowEmpty ? [{value:"empty",label:"空安全组：手动配置"}] : []),
+  ], "linux") + '<p class="help">非空模板：向所有 IPv4 来源开放所列入站端口，出站允许全部 IPv4 流量。网站模板不开放远程登录端口。IPv6 请另行添加规则。</p>';
+}
 const subnetsForForm = new WeakMap();
 async function instanceForm(reinstallId = "") {
   const { account: accountId, region, items } = ctx();
@@ -1264,7 +1272,7 @@ async function instanceForm(reinstallId = "") {
       '<p class="help" id="instance-spec-details" aria-live="polite"></p>' +
       choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets) +
       choose("group", "安全组", groups) +
-      `<fieldset class="gtm-fieldset"><legend>创建安全组</legend>${field("new_group_name", "新安全组名称")}${field("new_group_description", "说明", "服务器安全组")}${button("创建并选中", "security.group.inline", { account:accountId, region, token:crypto.randomUUID() }, "text")}<p class="help">创建后请到安全组配置所需入站、出站规则。</p></fieldset>` +
+      `<fieldset class="gtm-fieldset"><legend>创建安全组</legend>${field("new_group_name", "新安全组名称")}${field("new_group_description", "说明", "服务器安全组")}${securityTemplateFields("new_group_template")}${button("创建并选中", "security.group.inline", { account:accountId, region, token:crypto.randomUUID() }, "text")}<p class="help">将按所选模板添加规则，创建后可继续调整。</p></fieldset>` +
       field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500") +
       select("public_ip", "公网 IPv4", [{value:"no",label:"不分配"},{value:"yes",label:"分配公网 IP"}], "no") +
       select("network_charge", "公网计费", [{value:"traffic",label:"按流量计费"},{value:"bandwidth",label:"按带宽计费"}], "traffic") +
@@ -1460,25 +1468,32 @@ const actions = {
   "security.group.inline": async (d) => {
     const form = document.querySelector("#modal-form");
     const selected = subnetsForForm.get(form)?.find((item) => item.value === form.elements.subnet.value);
-    const result = await api("security.group.create", { account_id:d.account,region:d.region,token:d.token,name:form.elements.new_group_name.value,description:form.elements.new_group_description.value,vpc:selected?.vpc || "" });
+    const result = await api("security.group.create", { account_id:d.account,region:d.region,token:d.token,template:form.elements.new_group_template.value,name:form.elements.new_group_name.value,description:form.elements.new_group_description.value,vpc:selected?.vpc || "" });
     if (!form.isConnected) return;
     if (![...form.elements.group.options].some(option => option.value === result.id)) form.elements.group.add(new Option(result.name,result.id));
     const createButton = form.querySelector('[data-action="security.group.inline"]');
     if (createButton) createButton.dataset.token = crypto.randomUUID();
     form.elements.group.value = result.id;
     form.elements.group.dispatchEvent(new Event("change", {bubbles:true}));
-    toast("安全组已创建并选中，请配置访问规则");
+    toast(result.warning || "安全组已创建并选中，规则模板已应用", Boolean(result.warning));
   },
   "security.group.create": async () => {
     const {account:accountId,region} = ctx();
     const aliyun = account(accountId)?.provider === "aliyun";
     const token = crypto.randomUUID();
     const vpcs = aliyun ? await api("server.options", {account_id:accountId,region,section:"vpcs"}) : [];
-    modal("创建安全组", region + " · 创建后请配置所需访问规则。", field("name","名称","","text","required maxlength=60") + field("description","说明","服务器安全组","text","required maxlength=100") + (aliyun ? select("vpc","专有网络（VPC）",vpcs,vpcs[0]?.value || "") : ""), async (form) => {
-      await api("security.group.create", {...Object.fromEntries(form),account_id:accountId,region,token});
-      toast("安全组已创建，请配置访问规则");
-      setTimeout(() => actions["security.groups"]({}), 0);
+    modal("创建安全组", region + " · 按所选模板初始化规则。", field("name","名称","","text","required maxlength=60") + field("description","说明","服务器安全组","text","required maxlength=100") + (aliyun ? select("vpc","专有网络（VPC）",vpcs,vpcs[0]?.value || "") : "") + securityTemplateFields(), async (form) => {
+      const result = await api("security.group.create", {...Object.fromEntries(form),account_id:accountId,region,token});
+      toast(result.warning || "安全组已创建", Boolean(result.warning));
+      setTimeout(() => actions["security.groups"]({}).catch(error => toast(error.message,true)), 0);
     }, "创建");
+  },
+  "security.group.template": ({id,account:accountId,region}) => {
+    modal("应用规则模板", "向该安全组添加初始规则，会影响所有绑定此安全组的资源。已有入站规则时请使用添加规则。", securityTemplateFields("template",false) + field("confirmation",`输入「${id}」确认`,"","text","required"), async (form) => {
+      await api("security.group.template", {...Object.fromEntries(form),account_id:accountId,region,group:id});
+      toast("规则模板已应用");
+      setTimeout(() => actions["security.rules"]({id}).catch(error => toast(error.message,true)),0);
+    }, "应用模板");
   },
   "instance.create": () => instanceForm(),
   "instance.reinstall": ({ id }) => instanceForm(id),
@@ -1511,7 +1526,7 @@ const actions = {
     const { account: accountId, region } = ctx();
     const rules = await api("security.rules", { account_id: accountId, region, group: id });
     if (route === "servers" && ctx().account === accountId && ctx().region === region) {
-      modal("安全组规则", id, securityRuleCards(id, rules, accountId, region), async () => {}, "关闭");
+      modal("安全组规则", id, button("应用规则模板", "security.group.template", {id,account:accountId,region}, "text") + securityRuleCards(id, rules, accountId, region), async () => {}, "关闭");
     }
   },
   "modal.close": () => dialog.close(),

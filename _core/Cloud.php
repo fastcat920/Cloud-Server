@@ -326,6 +326,34 @@ final class Cloud
         return ['id'=>$id,'name'=>$name];
     }
 
+    public function applySecurityTemplate(array $account, string $region, string $group, string $template): void
+    {
+        $ports = match ($template) {
+            'linux'=>[22], 'windows'=>[3389], 'web'=>[80,443],
+            'empty'=>[], default=>throw new ApiError('安全组模板无效'),
+        };
+        if (!$ports) return;
+        $existing = $this->securityGroupRules($account,$region,$group);
+        if ($account['provider'] === 'tencent') {
+            if (!empty($existing['入站']) || !empty($existing['出站'])) throw new ApiError('安全组已有规则，请使用添加规则，避免重复应用模板');
+            $policy = ['Version'=>(string)($existing['version'] ?? ''),
+                'Ingress'=>array_map(fn ($port)=>['Protocol'=>'TCP','Port'=>(string)$port,'CidrBlock'=>'0.0.0.0/0','Action'=>'ACCEPT','PolicyDescription'=>'Cloud Desk template'], $ports),
+                'Egress'=>[['Protocol'=>'ALL','Port'=>'ALL','CidrBlock'=>'0.0.0.0/0','Action'=>'ACCEPT','PolicyDescription'=>'Cloud Desk outbound']],
+            ];
+            $this->rpc($account,'CreateSecurityGroupPolicies',['SecurityGroupId'=>$group,'SecurityGroupPolicySet'=>$policy],$region,service:'vpc');
+            return;
+        }
+        if ($account['provider'] !== 'aliyun') throw new ApiError('云厂商不支持');
+        // Aliyun may supply a default outbound rule; never replace existing rules.
+        foreach ($existing as $rule) {
+            if (($rule['Direction'] ?? 'ingress') !== 'egress') throw new ApiError('安全组已有入站规则，请使用添加规则');
+        }
+        foreach ($ports as $port) {
+            $this->rpc($account,'AuthorizeSecurityGroup',['RegionId'=>$region,'SecurityGroupId'=>$group,'IpProtocol'=>'tcp','PortRange'=>"$port/$port",'SourceCidrIp'=>'0.0.0.0/0','Policy'=>'accept','Priority'=>1,'Description'=>'Cloud Desk template'],$region,method:'POST');
+        }
+        $this->rpc($account,'AuthorizeSecurityGroupEgress',['RegionId'=>$region,'SecurityGroupId'=>$group,'IpProtocol'=>'all','PortRange'=>'-1/-1','DestCidrIp'=>'0.0.0.0/0','Policy'=>'accept','Priority'=>1,'Description'=>'Cloud Desk outbound'],$region,method:'POST');
+    }
+
     public function securityGroupRules(array $account, string $region, string $id): array
     {
         if ($account['provider'] === 'aliyun') {
