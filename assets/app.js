@@ -1278,12 +1278,27 @@ async function instanceForm(reinstallId = "") {
         if (provider === "aliyun") {
           const price = response.PriceInfo?.Price;
           if (!price || price.TradePrice == null || !price.Currency) throw new Error("云端没有返回完整价格，请重新询价");
-          box.textContent = `预计费用 ${price.TradePrice} ${price.Currency} / 小时，1 台，实际以账单为准。`;
+          const hourly = Number(price.TradePrice);
+          if (!Number.isFinite(hourly) || hourly < 0) throw new Error("云端报价无效，请重新询价");
+          const traffic = form.get("public_ip") === "yes" && form.get("network_charge") === "traffic";
+          box.textContent = `预计${traffic ? "服务器固定费用" : "总费用"} ${(hourly * 720).toFixed(2)} ${price.Currency} / 月；按量标准 ${hourly} ${price.Currency} / 小时。${traffic ? "公网流量按实际用量另计，流量单价需以云端计费规则核对。" : ""}`;
         } else {
-          const prices = Object.entries(response.Price || {}).filter(([name,value]) => value && typeof value === "object" && (name !== "BandwidthPrice" || form.get("public_ip") === "yes"));
+          const prices = Object.entries(response.Price || {}).filter(([name,value]) => ["InstancePrice", "BandwidthPrice"].includes(name) && value && typeof value === "object" && (name !== "BandwidthPrice" || form.get("public_ip") === "yes"));
           if (!prices.length || prices.some(([,value]) => value.UnitPriceDiscount == null || !value.ChargeUnit)) throw new Error("云端没有返回完整按量价格，请重新询价");
-          box.textContent = prices.map(([name, value]) => `${name === "InstancePrice" ? "实例及系统盘" : name === "BandwidthPrice" ? "网络" : name}：${value.UnitPriceDiscount} ${response.Price.Currency || (account(accountId)?.site === "international" ? "USD" : "CNY")} / ${value.ChargeUnit}`).join("；");
+          const currency = response.Price.Currency || (account(accountId)?.site === "international" ? "USD" : "CNY");
+          let hourly = 0;
+          const standards = prices.map(([name, value]) => {
+            const amount = Number(value.UnitPriceDiscount);
+            if (!Number.isFinite(amount) || amount < 0) throw new Error("云端报价无效，请重新询价");
+            const unit = String(value.ChargeUnit).toUpperCase();
+            if (unit === "HOUR") hourly += amount;
+            else if (unit !== "GB" || name !== "BandwidthPrice") throw new Error("暂不支持该计费单位，请核对云端报价");
+            return `${name === "InstancePrice" ? "服务器及系统盘" : "公网网络"} ${amount} ${currency} / ${unit === "HOUR" ? "小时" : "GB"}`;
+          });
+          const traffic = form.get("public_ip") === "yes" && form.get("network_charge") === "traffic";
+          box.textContent = `预计${traffic ? "服务器固定费用" : "总费用"} ${(hourly * 720).toFixed(2)} ${currency} / 月；${standards.join("；")}。${traffic ? "每月费用为固定费用加实际公网流量费用。" : ""}`;
         }
+        box.textContent += "按连续运行 30 天（720 小时）估算，实际以云端账单为准。";
         box.textContent += form.get("public_ip") === "yes"
           ? `。公网 IPv4，${form.get("bandwidth")} Mbps 上限，${form.get("network_charge") === "traffic" ? "流量费随实际用量计收" : "按带宽计费"}。`
           : "。未分配公网 IP，当前报价不包含公网访问。";
