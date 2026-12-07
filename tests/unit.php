@@ -190,14 +190,11 @@ try {
             $data = ['Data' => ['Items' => ['Item' => [['PretaxAmount' => '12.30']]]]];
         } elseif ($action === 'DescribeAccountBalance') {
             $data = ['Response' => ['RealBalance' => 123450]];
-        } elseif ($action === 'DescribeBillSummary') {
-            $params=json_decode($body,true);
-            verify(isset($params['Month']) && $params['GroupType']==='business','Tencent international billing parameters');
-            $data = ['Response' => ['Ready' => 1,'SummaryDetail' => [['RealTotalCost' => '12.30']]]];
         } elseif ($action === 'DescribeBillSummaryByProduct') {
              $params=json_decode($body,true);
-            verify(isset($params['BeginTime'],$params['EndTime']) && $params['BeginTime']===$params['EndTime'] && !isset($params['Month']), 'Tencent domestic billing month range');
-            $data = ['Response' => ['Ready'=>1,'SummaryTotal'=>['realTotalCost'=>'12.30']]];
+            verify(isset($params['BeginTime'],$params['EndTime']) && $params['BeginTime']===$params['EndTime'] && !isset($params['Month']), 'Tencent monthly billing range');
+            $international=str_contains($url,'billing.intl.');
+            $data = ['Response' => ['Ready'=>1,'SummaryTotal'=>[$international ? 'RealTotalCost' : 'realTotalCost'=>'12.30']]];
         } elseif ($action === 'GetBalance') {
             $data = ['RetCode' => 0,'AccountInfo' => ['AmountAvailable' => 1234.5]];
         } else {
@@ -213,6 +210,13 @@ try {
     $account['provider']='tencent';
     $account['site']='international';
     verify(abs($cloud->billing($account)['current']-12.3)<0.001,'Tencent international summary');
+    Http::$transport=fn()=>['status'=>200,'body'=>json_encode(['Response'=>['Ready'=>1,'SummaryDetail'=>[]]])];
+    try {
+        $cloud->billing($account);
+        throw new LogicException('Missing monthly total silently treated as zero');
+    } catch (RuntimeException $error) {
+        verify(str_contains($error->getMessage(),'账单总金额'),'Missing total must be an explicit error');
+    }
     $account['provider'] = 'cloudflare';
     Http::$transport = fn () => ['status' => 200,'body' => '{"success":false,"errors":[{"message":"Permission denied"}]}'];
     try {
