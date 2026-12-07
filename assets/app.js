@@ -845,7 +845,7 @@ function releasesView() {
 function configSecurityView() {
   return panel(
     "加密与签名",
-    `<form id="config-security" class="panel-body"><div class="notice">输出协议保持兼容：明文 JSON、XOR + Base64，以及 fastcat-config-v2 签名封装。</div>${field("xor_key", state.settings.has_xor_key ? "XOR 密钥（已保存，留空不修改）" : "XOR 密钥", "", "password", 'autocomplete="new-password"')}${check("generate_signing", "生成 / 更换 Ed25519 签名密钥")}${state.settings.signing_public ? field("public", "签名公钥", state.settings.signing_public, "textarea", "readonly") : ""}<div class="help">更换签名密钥前，请同步更新客户端信任的公钥。</div><button class="button primary" style="margin-top:20px" type="submit">保存设置</button></form>`,
+    `<form id="config-security" class="panel-body"><div class="notice">输出协议保持兼容：明文 JSON、XOR + Base64，以及 fastcat-config-v2 签名封装。</div>${field("xor_key", state.settings.has_xor_key ? "XOR 密钥（已保存，留空不修改）" : "XOR 密钥", "", "password", 'autocomplete="new-password"')}${check("generate_signing", "生成 / 更换 Ed25519 签名密钥")}${state.settings.signing_public ? field("public", "签名公钥", state.settings.signing_public, "textarea", "readonly") : ""}<div class="help">更换签名密钥前，请同步更新客户端信任的公钥。</div><button class="button primary" style="margin-top:20px" type="submit">保存设置</button></form><div class="panel-body"><h3>迁移原签名密钥</h3><p class="help">填写 FCboard 解密后的 Base64 私钥及原公钥。先校验再确认导入；不修改 XOR 密钥，不自动推送配置。</p>${button("导入原签名密钥", "config.signing.import", {}, "primary")}</div>`,
   );
 }
 function eventsView() {
@@ -1462,6 +1462,19 @@ function securityRuleCards(group, rules, accountId, region) {
 }
 
 const actions = {
+  "config.signing.import": () => {
+    modal("导入原签名密钥", "请填写解密后的密钥，不要填写数据库密文或 APP_KEY。", field("signing_private","签名私钥（Base64）","","password",'required autocomplete="new-password" maxlength="200"') + field("signing_public","原签名公钥（Base64）","","text",'required autocomplete="off" maxlength="100"'), async (form) => {
+      const keys = {signing_private:String(form.get("signing_private")).trim(),signing_public:String(form.get("signing_public")).trim()};
+      const result = await api("config.signing.check",keys);
+      setTimeout(() => modal("确认导入签名密钥", "公私钥校验通过。请与原客户端信任的公钥核对。导入前自动备份当前数据；不会推送 OSS。", field("public","校验通过的公钥",result.signing_public,"textarea","readonly") + field("confirmation","输入「导入签名密钥」确认","","text","required"), async (confirmation) => {
+        await api("config.signing.import",{...keys,confirmation:confirmation.get("confirmation")});
+        keys.signing_private = "";
+        toast("原签名密钥已导入，XOR 密钥保持不变");
+        await refresh();
+      }, "确认导入"),0);
+    }, "校验密钥");
+  },
+
   "security.group.inline": async (d) => {
     const form = document.querySelector("#modal-form");
     const selected = subnetsForForm.get(form)?.find((item) => item.value === form.elements.subnet.value);

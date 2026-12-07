@@ -47,6 +47,26 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   preview=call('config.preview',{'id':version},csrf)['data'];assert preview['checksum']==hashlib.sha256(preview['payload'].encode()).hexdigest()
   clone=call('config.clone',{'id':1},csrf)['data'];assert clone==2
   call('config.settings',{'xor_key':'test-xor'},csrf)
+  # Migrating the original signing identity must not alter XOR, publish, or leak secrets.
+  keys=json.loads(subprocess.check_output([php,'-r',"$p=sodium_crypto_sign_keypair();echo json_encode(['signing_private'=>base64_encode(sodium_crypto_sign_secretkey($p)),'signing_public'=>base64_encode(sodium_crypto_sign_publickey($p))]);"]))
+  before=call('backup',{},csrf,binary=True)
+  call('config.signing.check',keys,expected=419)
+  call('config.signing.check',{**keys,'signing_private':'not-base64'},csrf,422)
+  other=json.loads(subprocess.check_output([php,'-r',"$p=sodium_crypto_sign_keypair();echo json_encode(['signing_public'=>base64_encode(sodium_crypto_sign_publickey($p))]);"]))
+  call('config.signing.check',{**keys,**other},csrf,422)
+  assert call('config.signing.check',keys,csrf)['data']=={'signing_public':keys['signing_public']}
+  assert json.loads(call('backup',{},csrf,binary=True))['state']['settings']==json.loads(before)['state']['settings']
+  call('config.signing.import',{**keys,'confirmation':'wrong'},csrf,422)
+  call('config.signing.import',{**keys,'confirmation':'导入签名密钥'},csrf)
+  migrated=json.loads(call('backup',{},csrf,binary=True))
+  assert migrated['state']['settings']['xor_key']==json.loads(before)['state']['settings']['xor_key']
+  assert migrated['state']['settings']['signing_public']==keys['signing_public']
+  assert keys['signing_private'] not in Path(directory,'state.php').read_text()
+  assert keys['signing_private'] not in json.dumps(call('overview')['data'])
+  assert list(Path(directory,'backups').glob('before-restore-*.php'))
+  encoded=subprocess.check_output([php,'-r',"require '_core/Store.php';require '_core/Security.php';require '_core/Configs.php';$s=new CloudDesk\\Store($argv[1]);$c=new CloudDesk\\Configs(new CloudDesk\\Security($s));echo $c->encode(['content'=>['test'=>true],'mode'=>'signed_xor_v2'],$s->read()['settings']);",directory],cwd=root)
+  verify_code="$v=json_decode(stream_get_contents(STDIN),true);exit(sodium_crypto_sign_verify_detached(base64_decode($v['signature']),$v['payload'],base64_decode($argv[1])) ? 0 : 1);"
+  subprocess.run([php,'-r',verify_code,keys['signing_public']],input=encoded,check=True)
   call('config.save',{'id':2,'content':{'domains':[]},'mode':'xor_base64'},csrf)
   assert call('config.preview',{'id':2},csrf)['data']['payload']
   backup=json.loads(call('backup',{},csrf,binary=True));assert backup['format']=='cloud-desk-v2'

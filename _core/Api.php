@@ -237,7 +237,7 @@ final class Api
     }
     private function dispatch(string $action): mixed
     {
-        $exclusive = in_array($action,['target.save','target.delete','plan.save','account.save','account.delete','config.settings','restore','import.v1','template.delete'],true) ? (new Releases($this->store,$this->security,$this->objects,$this->configs))->lock() : null;
+        $exclusive = in_array($action,['target.save','target.delete','plan.save','account.save','account.delete','config.settings','config.signing.import','restore','import.v1','template.delete'],true) ? (new Releases($this->store,$this->security,$this->objects,$this->configs))->lock() : null;
         try {
         switch ($action) {
             case 'ssl.list':case 'ssl.add':case 'ssl.edit':case 'ssl.check':case 'ssl.remove':
@@ -359,6 +359,24 @@ final class Api
             case 'server.options':return $this->cloud->serverOptions($this->account(),$this->region(),$this->text('section',20),$this->text('zone',60,false));
             case 'instances.count':return $this->cloud->instanceCount($this->account(), $this->region());
             case 'security.groups':return $this->cloud->securityGroups($this->account(), $this->region(), max(1,(int)($this->input['page'] ?? 1)));
+            case 'config.signing.check':case 'config.signing.import':
+                $this->limited('config.signing',10,60);
+                $private = $this->text('signing_private',200);
+                $public = Configs::validateSigningKey($private,$this->text('signing_public',100));
+                if ($action === 'config.signing.check') return ['signing_public'=>$public];
+                $this->confirmation('导入签名密钥');
+                return $this->store->transaction(function (array &$s) use ($private,$public) {
+                    $directory = $this->store->directory().'/backups';
+                    if (!is_dir($directory) && !mkdir($directory,0700,true)) throw new ApiError('无法创建密钥导入前备份');
+                    $key = include $this->store->directory().'/key.php';
+                    $payload = Store::GUARD.json_encode(['format'=>'cloud-desk-v2','key'=>$key,'state'=>$s],JSON_THROW_ON_ERROR | JSON_HEX_TAG);
+                    $path = $directory.'/before-restore-'.time().'-'.bin2hex(random_bytes(6)).'.php';
+                    if (file_put_contents($path,$payload,LOCK_EX) !== strlen($payload) || !chmod($path,0600)) throw new ApiError('备份失败，已停止导入');
+                    $s['settings']['signing_public'] = $public;
+                    $s['settings']['signing_secret'] = $this->security->encrypt(base64_encode(base64_decode($private,true)));
+                    Store::event($s,'config.signing.import','签名密钥');
+                    return ['signing_public'=>$public];
+                });
             case 'security.group.create':
                 $this->limited('security.group.create',10,60);
                 $template = $this->text('template',60,false) ?: 'empty';

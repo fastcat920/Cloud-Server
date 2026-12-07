@@ -59,6 +59,20 @@ final class Configs
         }
         return $value;
     }
+    public static function validateSigningKey(string $private, string $public): string
+    {
+        if (!function_exists('sodium_crypto_sign_seed_keypair')) throw new \RuntimeException('Ed25519 签名需要 PHP sodium 扩展');
+        $secret = base64_decode(trim($private), true);
+        $expected = base64_decode(trim($public), true);
+        if ($secret === false || strlen($secret) !== 64) throw new \RuntimeException('签名私钥须为 Base64 编码的 64 字节 Ed25519 私钥，请填写解密后的内容');
+        if ($expected === false || strlen($expected) !== 32) throw new \RuntimeException('签名公钥须为 Base64 编码的 32 字节 Ed25519 公钥');
+        $pair = sodium_crypto_sign_seed_keypair(substr($secret,0,32));
+        if (!hash_equals(sodium_crypto_sign_secretkey($pair),$secret)) throw new \RuntimeException('签名私钥内容无效');
+        $derived = sodium_crypto_sign_publickey($pair);
+        if (!hash_equals($expected,$derived)) throw new \RuntimeException('私钥与所填公钥不匹配，请核对原面板密钥');
+        return base64_encode($derived);
+    }
+
     public function encode(array $version, array $settings): string
     {
         $plain = self::canonical(self::materialize($version['content'], $version['schema'] ?? []), $version['field_order'] ?? [], true);
