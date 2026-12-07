@@ -396,6 +396,9 @@ final class Api
                 $options['disk'] = filter_var($this->input['disk'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>20,'max_range'=>500]]);
                 if (!$options['disk']) throw new ApiError('系统盘大小须在 20 至 500 GiB 之间');
                 $options['public_ip'] = $this->text('public_ip',3,false) ?: 'no';
+                $options['charge_type'] = $this->text('charge_type',10,false) ?: 'hourly';
+                $options['months'] = (int)($this->input['months'] ?? 1);
+                if (!in_array($options['charge_type'],['hourly','monthly'],true) || !in_array($options['months'],[1,2,3,6,12],true)) throw new ApiError('实例计费周期无效');
                 $options['network_charge'] = $this->text('network_charge',10,false) ?: 'traffic';
                 if (!in_array($options['public_ip'],['yes','no'],true) || !in_array($options['network_charge'],['traffic','bandwidth'],true)) throw new ApiError('公网计费选项无效');
                 $options['bandwidth'] = $options['public_ip']==='yes'

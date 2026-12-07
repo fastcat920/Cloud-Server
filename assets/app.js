@@ -1248,12 +1248,14 @@ async function instanceForm(reinstallId = "") {
   const families = [...new Set(images.map(imageFamily))];
   const imageOptions = () => images.filter((image) => imageFamily(image) === families[0]);
   let quotedConfig = "";
-  const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image","public_ip","network_charge","bandwidth"].map((name) => String(form.get(name) || "")));
+  const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image","public_ip","network_charge","bandwidth","charge_type","months"].map((name) => String(form.get(name) || "")));
   modal(
     row ? "重装系统" : "创建服务器",
-    row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台按量付费实例。提交会产生费用，实际价格以云厂商账单为准。`,
+    row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台实例，请先选择计费方式并查询价格。`,
     `<div class="form-grid">${row ? "" :
       field("name", "实例名称", "", "text", required) +
+      select("charge_type", "实例计费", [{value:"hourly",label:"按量付费"},{value:"monthly",label:"包月"}], "hourly") +
+      select("months", "购买时长", [1,2,3,6,12].map((value) => ({value,label:value + " 个月"})), 1) +
       choose("zone", "可用区", zones) +
       select("cpu_filter", "CPU 核数", [{value:"",label:"全部核数"}]) +
       select("memory_filter", "内存", [{value:"",label:"全部内存"}]) +
@@ -1275,7 +1277,20 @@ async function instanceForm(reinstallId = "") {
       if (!row && quotedConfig !== key) {
         const response = await api("instance.quote", parameters);
         const box = document.querySelector("#instance-price");
-        if (provider === "aliyun") {
+        const monthly = form.get("charge_type") === "monthly";
+        if (monthly) {
+          const currency = response.PriceInfo?.Price?.Currency || response.Price?.Currency || (account(accountId)?.site === "international" ? "USD" : "CNY");
+          const price = provider === "aliyun" ? response.PriceInfo?.Price?.TradePrice : response.Price?.OrderPrice?.DiscountPrice;
+          const instancePrice = response.Price?.InstancePrice?.DiscountPrice;
+          const bandwidthPrice = response.Price?.BandwidthPrice?.DiscountPrice;
+          const total = price ?? (instancePrice != null ? Number(instancePrice) + Number(bandwidthPrice || 0) : null);
+          if (total == null || !Number.isFinite(Number(total))) throw new Error("云端没有返回包月总价，请重新询价");
+          box.textContent = `${form.get("months")} 个月购买总价 ${Number(total).toFixed(2)} ${currency}。`;
+          if (form.get("public_ip") === "yes" && form.get("network_charge") === "traffic") {
+            const traffic = response.Price?.BandwidthPrice;
+            box.textContent += traffic?.ChargeUnit === "GB" ? `公网流量另计 ${traffic.UnitPriceDiscount} ${currency} / GB。` : "公网流量按实际用量另计。";
+          }
+        } else if (provider === "aliyun") {
           const price = response.PriceInfo?.Price;
           if (!price || price.TradePrice == null || !price.Currency) throw new Error("云端没有返回完整价格，请重新询价");
           const hourly = Number(price.TradePrice);
@@ -1298,7 +1313,7 @@ async function instanceForm(reinstallId = "") {
           const traffic = form.get("public_ip") === "yes" && form.get("network_charge") === "traffic";
           box.textContent = `预计${traffic ? "服务器固定费用" : "总费用"} ${(hourly * 720).toFixed(2)} ${currency} / 月；${standards.join("；")}。${traffic ? "每月费用为固定费用加实际公网流量费用。" : ""}`;
         }
-        box.textContent += "按连续运行 30 天（720 小时）估算，实际以云端账单为准。";
+        if (!monthly) box.textContent += "按连续运行 30 天（720 小时）估算，实际以云端账单为准。";
         box.textContent += form.get("public_ip") === "yes"
           ? `。公网 IPv4，${form.get("bandwidth")} Mbps 上限，${form.get("network_charge") === "traffic" ? "流量费随实际用量计收" : "按带宽计费"}。`
           : "。未分配公网 IP，当前报价不包含公网访问。";
@@ -1352,12 +1367,14 @@ async function instanceForm(reinstallId = "") {
   if (!row) {
     const form = document.querySelector("#modal-form");
     const syncNetwork = () => {
+      form.elements.months.disabled = form.elements.charge_type.value !== "monthly";
       const enabled = form.elements.public_ip.value === "yes";
       form.elements.network_charge.disabled = !enabled;
       form.elements.bandwidth.disabled = !enabled;
       form.elements.bandwidth.required = enabled;
     };
     form.elements.public_ip.addEventListener("change", syncNetwork);
+    form.elements.charge_type.addEventListener("change", syncNetwork);
     syncNetwork();
     const details = () => {
       const selected = types.find((item) => item.value === form.elements.type.value);

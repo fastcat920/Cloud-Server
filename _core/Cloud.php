@@ -422,6 +422,8 @@ final class Cloud
         $public = ($options['public_ip'] ?? 'no') === 'yes';
         $bandwidth = $public ? (int)($options['bandwidth'] ?? 1) : 0;
         $traffic = ($options['network_charge'] ?? 'traffic') === 'traffic';
+        $prepaid = ($options['charge_type'] ?? 'hourly') === 'monthly';
+        $months = (int)($options['months'] ?? 1);
         if ($account['provider'] === 'aliyun') {
             $params = [
                 'RegionId'=>$region,'ZoneId'=>$options['zone'],'InstanceType'=>$options['type'],
@@ -431,9 +433,10 @@ final class Cloud
                 'Password'=>$options['password'],'ClientToken'=>$options['token'],
                 'SystemDisk.Size'=>$options['disk'],
             ];
+            if ($prepaid) $params = array_replace($params, ['InstanceChargeType'=>'PrePaid','Period'=>$months,'PeriodUnit'=>'Month']);
             if ($quote) {
                 unset($params['Password'],$params['ClientToken'],$params['InstanceChargeType'],$params['Amount']);
-                $params += ['ResourceType'=>'instance','PriceUnit'=>'Hour','Period'=>1,'Amount'=>1];
+                $params = array_replace($params, ['ResourceType'=>'instance','PriceUnit'=>$prepaid ? 'Month' : 'Hour','Period'=>$prepaid ? $months : 1,'Amount'=>1,'ChargeType'=>$prepaid ? 'PrePaid' : 'PostPaid']);
             }
             return $this->rpc($account, $quote ? 'DescribePrice' : 'RunInstances', $params, $region, method:'POST');
         }
@@ -447,6 +450,11 @@ final class Cloud
                 'InternetAccessible'=>['PublicIpAssigned'=>$public,'InternetMaxBandwidthOut'=>$bandwidth,
                     'InternetChargeType'=>$traffic ? 'TRAFFIC_POSTPAID_BY_HOUR' : 'BANDWIDTH_POSTPAID_BY_HOUR'],
             ];
+            if ($prepaid) {
+                $params['InstanceChargeType'] = 'PREPAID';
+                $params['InstanceChargePrepaid'] = ['Period'=>$months,'RenewFlag'=>'NOTIFY_AND_MANUAL_RENEW'];
+                if (!$traffic) $params['InternetAccessible']['InternetChargeType'] = 'BANDWIDTH_PREPAID';
+            }
             if ($quote) unset($params['LoginSettings'],$params['ClientToken']);
             return $this->rpc($account, $quote ? 'InquiryPriceRunInstances' : 'RunInstances', $params, $region);
         }
