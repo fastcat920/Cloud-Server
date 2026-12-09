@@ -210,6 +210,13 @@ try {
             }
         }
     }
+    $options['clone']['data_disks']=[];
+    foreach ([true,false] as $quote) {
+        $cloud->provisionInstance($account,'test-region',$options,$quote);
+        $sent=json_decode($sameRequests[array_key_last($sameRequests)]['body'],true);
+        verify(!array_key_exists('DataDisks',$sent),'Tencent empty data disks must be omitted in quote and create');
+        verify($sent['SystemDisk']['DiskType']==='CLOUD_SSD','Keep source system disk without data disks');
+    }
     Http::$transport=$sameTransport;
     $renewPayTransport=Http::$transport;
     foreach (['aliyun','tencent'] as $provider) {

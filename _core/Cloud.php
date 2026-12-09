@@ -713,7 +713,7 @@ final class Cloud
                 $copy=$options['clone'];
                 $params['SystemDisk']['DiskType']=$copy['system_disk']['type'];
                 $params['SecurityGroupIds']=array_values(array_unique(array_merge([$options['group']],$copy['groups'])));
-                $params['DataDisks']=array_map(fn ($disk)=>['DiskType'=>$disk['type'],'DiskSize'=>$disk['size']],$copy['data_disks']);
+                if (!empty($copy['data_disks'])) $params['DataDisks']=array_map(fn ($disk)=>['DiskType'=>$disk['type'],'DiskSize'=>$disk['size']],$copy['data_disks']);
             }
             if ($prepaid) {
                 $params['InstanceChargeType'] = 'PREPAID';
