@@ -20,6 +20,9 @@ CloudDesk\Http::$transport = function ($method, $url, $headers, $body) {
     if ($method==='POST' && $body!=='' && ($headers['Content-Type'] ?? '')==='application/x-www-form-urlencoded') parse_str($body,$query);
     if ($host==='api.telegram.org' && str_ends_with($path,'/getMe')) return ['status'=>200,'body'=>'{"ok":true,"result":{"id":123456,"username":"notice_test_bot","first_name":"Notice"}}'];
     if ($host==='api.telegram.org') return ['status'=>200,'body'=>'{"ok":true,"result":{"message_id":1}}'];
+    if (str_contains($host,'ecs.aliyuncs.com') && ($query['Action'] ?? '')==='DescribeRenewalPrice') return ['status'=>200,'body'=>json_encode(['PriceInfo'=>['Price'=>['TradePrice'=>20,'Currency'=>'USD']]])];
+    if (str_contains($host,'ecs.aliyuncs.com') && ($query['Action'] ?? '')==='RenewInstance') return ['status'=>200,'body'=>json_encode(['RequestId'=>'renew-test-success'])];
+    if (str_contains($host,'ecs.aliyuncs.com') && ($query['Action'] ?? '')==='DescribeInstances' && str_contains($query['InstanceIds'] ?? '','i-renew-test')) return ['status'=>200,'body'=>json_encode(['Instances'=>['Instance'=>[['InstanceId'=>'i-renew-test','InstanceChargeType'=>'PrePaid','ExpiredTime'=>'2027-01-01T00:00:00Z']]]])];
     if (str_contains($host, 'ecs.aliyuncs.com')) {
         return ['status' => 200,'body' => json_encode(['RequestId' => 'test','TotalCount' => 1,'Instances' => ['Instance' => [['InstanceId' => 'i-native-test','InstanceName' => 'Native test','Status' => 'Running','Cpu' => 2,'Memory' => 4096]]]])];
     }

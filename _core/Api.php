@@ -90,7 +90,7 @@ final class Api
     }
     private function safe(array $state): array
     {
-        unset($state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs'],$state['certificates']);
+        unset($state['renewal_quotes'],$state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs'],$state['certificates']);
         $state['restore_backups'] = array_map('basename',glob($this->store->directory().'/backups/before-restore-*.php') ?: []);
         rsort($state['restore_backups']);
         foreach ($state['versions'] as &$v) $v['edit_token'] = Checks::token($v);
@@ -126,7 +126,7 @@ final class Api
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
         try {
             $write = $method === 'POST';
-            $reads = ['server.options','ssl.list','notify.list','boot','overview','regions','instances.count','security.groups','security.rules','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
+            $reads = ['instance.blueprint','server.options','ssl.list','notify.list','boot','overview','regions','instances.count','security.groups','security.rules','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
             if (!$write && !in_array($action, $reads, true)) {
                 throw new ApiError('此操作需要 POST 请求', 405);
             }
@@ -413,6 +413,7 @@ final class Api
                 $result = $this->cloud->editSecurityRule($this->account(),$this->region(),$group,$rule);
                 $this->record('security.rule.edit',$group.'/'.$rule['id']);
                 return ['request_id'=>$result['RequestId'] ?? null];
+            case 'instance.blueprint':return $this->cloud->instanceBlueprint($this->account(),$this->region(),$this->text('instance',100));
             case 'instance.quote':case 'instance.create':case 'instance.reinstall':
                 $this->limited('instance.mutation',8,60);
                 $account = $this->account();
@@ -445,11 +446,43 @@ final class Api
                 $options['bandwidth'] = $options['public_ip']==='yes'
                     ? filter_var($this->input['bandwidth'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>100]]) : 0;
                 if ($options['public_ip']==='yes' && !$options['bandwidth']) throw new ApiError('公网带宽须为 1 至 100 Mbps');
+                $source=$this->text('source_instance',100,false);
+                if ($source!=='') {
+                    $copy=$this->cloud->instanceBlueprint($account,$region,$source);
+                    if (!hash_equals($copy['checksum'],$this->text('source_checksum',64))) throw new ApiError('源实例配置已变化，请重新打开新建同款');
+                    $options['clone']=$copy;
+                }
                 $result = $this->cloud->provisionInstance($account,$region,$options,$quoting);
                 if ($quoting) return $result;
                 $this->record('instance.create',$account['name'].'/'.$options['name']);
                 return ['request_id'=>$result['RequestId'] ?? null, 'instances'=>$result['InstanceIdSets']['InstanceIdSet'] ?? $result['InstanceIdSet'] ?? []];
             case 'instances':return $this->cloud->instances($this->account(), $this->region(), max(1, (int)($this->input['page'] ?? 1)), $this->text('project', 100, false));
+            case 'instance.renew.quote':case 'instance.renew.submit':
+                $this->limited('instance.renew',12,60);
+                $a=$this->account();$region=$this->region();$id=$this->text('instance',100);
+                $months=(int)($this->input['months'] ?? 0);
+                if ($action==='instance.renew.quote') {
+                    $quote=$this->cloud->renewInstance($a,$region,$id,$months,true);
+                    $token=bin2hex(random_bytes(24));
+                    $this->store->transaction(function(array &$s) use ($token,$quote,$a,$region,$id,$months) {
+                        $s['renewal_quotes']=array_filter($s['renewal_quotes'] ?? [],fn ($q)=>($q['until'] ?? 0)>time());
+                        $s['renewal_quotes'][$token]=['account'=>$a['id'],'credentials'=>hash('sha256',json_encode($a['credentials'])),'region'=>$region,'instance'=>$id,'months'=>$months,'quote'=>$quote,'until'=>time()+600,'used'=>false];
+                    });
+                    return $quote+['token'=>$token];
+                }
+                $this->confirmation($id);
+                $token=$this->text('quote_token',48);
+                $ticket=$this->store->transaction(function(array &$s) use ($token,$a,$region,$id,$months) {
+                    $q=$s['renewal_quotes'][$token] ?? null;
+                    if (!$q || $q['used'] || $q['until']<time() || $q['account']!==$a['id'] || $q['region']!==$region || $q['instance']!==$id || $q['months']!==$months || $q['credentials']!==hash('sha256',json_encode($a['credentials']))) throw new ApiError('报价失效或已提交，请刷新到期时间后重新询价');
+                    $s['renewal_quotes'][$token]['used']=true;
+                    return $q;
+                });
+                $fresh=$this->cloud->renewInstance($a,$region,$id,$months,true);
+                if (abs($fresh['amount']-(float)$ticket['quote']['amount'])>0.000001 || $fresh['currency']!==$ticket['quote']['currency'] || $fresh['expires']!==$ticket['quote']['expires']) throw new ApiError('价格或到期时间已变化，请重新询价确认');
+                $this->record('instance.renew.submit',$id);
+                try { return $this->cloud->renewInstance($a,$region,$id,$months,false,$token); }
+                catch (\RuntimeException $error) { throw new ApiError('续费未获成功确认，请先核对云端订单与到期时间，避免重复扣款：'.$error->getMessage()); }
             case 'instance.renewal':
                 $this->limited('instance.renewal',10,60);
                 $id=$this->text('instance',100);

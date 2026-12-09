@@ -81,6 +81,15 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   backup=json.loads(call('backup',{},csrf,binary=True));assert backup['format']=='cloud-desk-v2'
   assert backup['state']['accounts'][0]['note']==note
   servers=call('instances&account_id='+str(account_id)+'&region=cn-hangzhou')['data'];assert servers['total']==1
+  call('instance.renew.submit',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','months':1,'quote_token':'missing','confirmation':'i-native-test'},csrf,422)
+  renewal={'account_id':account_id,'region':'cn-hangzhou','instance':'i-renew-test','months':1}
+  quote=call('instance.renew.quote',renewal,csrf)['data']
+  assert quote['amount']==20 and quote['currency']=='USD'
+  submit={**renewal,'quote_token':quote['token'],'confirmation':'i-renew-test'}
+  call('instance.renew.submit',{**submit,'confirmation':'wrong'},csrf,422)
+  call('instance.renew.submit',{**submit,'months':3},csrf,422)
+  assert call('instance.renew.submit',submit,csrf)['data']['request_id']=='renew-test-success'
+  call('instance.renew.submit',submit,csrf,422)
   call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'stop','confirmation':'wrong'},csrf,422)
   call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'start','confirmation':'i-native-test'},csrf)
   call('plan.save',{'id':1,'name':'Legacy clients','clients':'1.x','template_id':1,'targets':[target_id]},csrf)

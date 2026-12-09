@@ -121,6 +121,7 @@ const readActions = new Set([
   "overview",
   "regions",
   "server.options",
+  "instance.blueprint",
   "instances.count",
   "security.groups",
   "security.rules",
@@ -553,7 +554,7 @@ function serversView() {
           e(r.zone),
           e(date(r.expires)),
           r.renewal_supported ? (typeof r.auto_renew === "boolean" ? `<button type="button" class="renewal-switch" role="switch" aria-checked="${r.auto_renew}" aria-label="${e(r.name)} 自动续费" data-action="instance.renewal" data-id="${e(r.id)}"><span></span>${r.auto_renew ? "已开启" : "已关闭"}</button>` : `<span title="${e(r.renewal_error || "云端未返回状态，请刷新")}">状态未知</span>`) : e(r.charge_type === "PostPaid" || r.charge_type === "POSTPAID_BY_HOUR" ? "按量计费" : "不适用"),
-          `<div class="toolbar">${button("开机", "instance.action", { id: r.id, operation: "start" }, "text")}${button("关机", "instance.action", { id: r.id, operation: "stop" }, "text")}${button("重启", "instance.action", { id: r.id, operation: "reboot" }, "text")}${supportsServerTools(c.account) ? button("重装系统", "instance.reinstall", { id: r.id }, "text danger") : ""}</div>`,
+          `<div class="toolbar">${button("开机", "instance.action", { id: r.id, operation: "start" }, "text")}${button("关机", "instance.action", { id: r.id, operation: "stop" }, "text")}${button("重启", "instance.action", { id: r.id, operation: "reboot" }, "text")}${r.renewal_supported ? button("续费", "instance.renew", {id:r.id}, "text") : ""}${supportsServerTools(c.account) ? button("新建同款", "instance.same", { id:r.id }, "text") : ""}${supportsServerTools(c.account) ? button("重装系统", "instance.reinstall", { id: r.id }, "text danger") : ""}</div>`,
         ]),
       ),
       badge(`${c.total || 0} 台`),
@@ -1233,7 +1234,7 @@ function securityTemplateFields(name = "template", allowEmpty = true) {
   ].map(([value,label]) => `<label style="display:flex;align-items:center;gap:10px;margin:12px 0"><input type="checkbox" name="${e(name)}" value="${value}" ${value === "linux" ? "checked" : ""}>${e(label)}</label>`).join("")}</fieldset><p class="help">所选模板合并端口，向所有 IPv4 来源放行；出站允许全部 IPv4 流量。${allowEmpty ? "全部取消则创建空安全组。" : "至少选择一项。"}IPv6 请另行添加规则。</p>`;
 }
 const subnetsForForm = new WeakMap();
-async function instanceForm(reinstallId = "") {
+async function instanceForm(reinstallId = "", sourceId = "") {
   const { account: accountId, region, items } = ctx();
   const provider = account(accountId)?.provider;
   if (!supportsServerTools(accountId) || !region) throw new Error("请先选择云账号和地域");
@@ -1244,10 +1245,13 @@ async function instanceForm(reinstallId = "") {
   const token = crypto.randomUUID();
   const required = "required maxlength=100";
   const choices = async (section, zone = "") => api("server.options", { account_id:accountId, region, section, zone });
+  const copy = sourceId ? await api("instance.blueprint",{account_id:accountId,region,instance:sourceId}) : null;
+  if (copy && (copy.bandwidth>100 || copy.disk>500 || !["yes","no"].includes(copy.public_ip))) throw new Error("源实例磁盘或带宽超出当前创建表单支持范围，请使用云厂商控制台创建同款");
   const images = await choices("images");
+  if (copy && !images.some(image=>image.value===copy.image)) images.push({value:copy.image,label:copy.image_label});
   const zones = row ? [] : await choices("zones");
   const groups = row ? [] : await choices("groups");
-  const zone = zones[0]?.value || "";
+  const zone = copy?.zone || zones[0]?.value || "";
   const types = row ? [] : await choices("types", zone);
   const subnets = row ? [] : await choices("subnets", zone);
   const choose = (name, label, values) => select(name, label, values.length ? values : [{value:"",label:"没有可用选项"}], values[0]?.value || "", "required");
@@ -1260,9 +1264,9 @@ async function instanceForm(reinstallId = "") {
   let quotedConfig = "";
   const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image","public_ip","network_charge","bandwidth","charge_type","months"].map((name) => String(form.get(name) || "")));
   modal(
-    row ? "重装系统" : "创建服务器",
+    row ? "重装系统" : copy ? "新建同款服务器" : "创建服务器",
     row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台实例，请先选择计费方式并查询价格。`,
-    `<div class="form-grid">${row ? "" :
+    `${copy ? `<input type="hidden" name="source_instance" value="${e(copy.source_id)}"><input type="hidden" name="source_checksum" value="${e(copy.checksum)}"><div class="notice">仅复制配置，不复制文件或软件，不复用 IP。系统盘类型：${e(copy.system_disk.type)}；新建空数据盘：${e(copy.data_disks.map(d=>d.type + " / " + d.size + " GiB").join("、") || "无")}。原安全组全部保留，可另外选择附加安全组。购买时长与自动续费请重新确认。</div>` : ""}<div class="form-grid">${row ? "" :
       field("name", "实例名称", "", "text", required) +
       select("charge_type", "实例计费", [{value:"hourly",label:"按量付费"},{value:"monthly",label:"包月"}], "hourly") +
       `<div id="create-auto-renew">${check("auto_renew", "到期自动续费（按所选购买时长续费并扣款）")}</div>` +
@@ -1417,6 +1421,22 @@ async function instanceForm(reinstallId = "") {
     form.elements.memory_filter.addEventListener("change", filterTypes);
     form.elements.type.addEventListener("change", details);
     updateFilters();
+    if (copy) {
+      const warnings=[];
+      for (const name of ["name","zone","type","subnet","group","disk","charge_type","public_ip","network_charge","bandwidth"]) {
+        const control=form.elements[name];control.value=String(copy[name]);
+        if (control.tagName==="SELECT" && control.value!==String(copy[name])) {
+          control.prepend(new Option("原配置不可用，请重新选择："+copy[name],"",true,true));
+          control.value=""; warnings.push(name);
+        }
+      }
+      form.elements.image_family.value=imageFamily(images.find(image=>image.value===copy.image));
+      form.elements.image_family.dispatchEvent(new Event("change"));
+      form.elements.image.value=copy.image;
+      if (!form.elements.image.value) throw new Error("原镜像不可用，请重新打开创建表单");
+      syncNetwork();details();
+      if (warnings.length) form.querySelector(".dialog-error").textContent="部分原配置不可用，请选择替代选项后查询价格："+warnings.join("、");
+    }
     form.elements.zone.addEventListener("change", async () => {
       const selected = form.elements.zone.value;
       const submit = form.querySelector('button[type=submit]');
@@ -1524,6 +1544,33 @@ const actions = {
       toast(result.confirmed ? "云端已确认自动续费设置" : "已提交，云端状态尚未确认，请稍后刷新",!result.confirmed);
     });
   },
+  "instance.renew": ({id}) => {
+    const c=ctx(), accountId=c.account, region=c.region;
+    const row=c.items.find(item=>item.id===id);
+    let quote=null;
+    modal("续费服务器",`${row?.name || id} · 当前到期：${date(row?.expires)}。续费保持自动续费状态，腾讯云同时续费挂载的弹性数据盘。`,select("months","续费时长",[1,2,3,6,12].map(value=>({value,label:value+" 个月"})),1) + field("confirmation",`输入「${id}」确认扣费`,"","text") + '<div id="renew-price" class="notice">请先查询续费价格</div>',async(data,form)=>{
+      const months=Number(data.get("months"));
+      if (!quote || quote.months!==months) {
+        quote=await api("instance.renew.quote",{account_id:accountId,region,instance:id,months});
+        form.querySelector("#renew-price").textContent=`续费 ${months} 个月，总价 ${quote.amount} ${quote.currency}。报价有效期 10 分钟，确认后扣款。`;
+        form.querySelector('button[type="submit"]').textContent="确认价格并续费";
+        return false;
+      }
+      if (data.get("confirmation")!==id) throw new Error("请填写实例 ID 确认扣费");
+      const token=quote.token;quote=null;
+      await api("instance.renew.submit",{account_id:accountId,region,instance:id,months,quote_token:token,confirmation:id});
+      toast("续费请求已提交，请核对更新后的到期时间");
+      if (ctx().account===accountId && ctx().region===region) {
+        try { await queryResources(); } catch { toast("续费已提交，但列表刷新失败，请稍后手动刷新",true); }
+      }
+    },"查询续费价格");
+    const form=document.querySelector("#modal-form");
+    form.elements.months.addEventListener("change",()=>{
+      quote=null;form.querySelector("#renew-price").textContent="时长已变更，请重新查询价格";
+      form.querySelector('button[type="submit"]').textContent="查询续费价格";
+    });
+  },
+  "instance.same": ({id}) => instanceForm("",id),
   "instance.create": () => instanceForm(),
   "instance.reinstall": ({ id }) => instanceForm(id),
   "security.rule.edit": (d) => {

@@ -176,6 +176,70 @@ try {
         verify($cloud->setInstanceRenewal($account,'test-region','i-renew',false)['auto_renew']===false,'Renewal disabling verified '.$provider);
     }
     Http::$transport=$renewTransport;
+    $sameTransport=Http::$transport;
+    foreach (['aliyun','tencent'] as $provider) {
+        $account['provider']=$provider;$sameRequests=[];
+        Http::$transport=function($method,$url,$headers,$body) use ($provider,&$sameRequests) {
+            $sameRequests[]=compact('method','url','headers','body');
+            parse_str(parse_url($url,PHP_URL_QUERY) ?? '',$query);
+            if ($provider==='aliyun') { parse_str($body,$posted);$params=$posted+$query;$action=$params['Action']; }
+            else { $params=json_decode($body,true);$action=$headers['X-TC-Action']; }
+            if ($action==='DescribeInstances') {
+                $row=['InstanceId'=>'source-test','InstanceName'=>'Source','InstanceType'=>'type-test','ImageId'=>'img-source','InstanceChargeType'=>$provider==='aliyun' ? 'PrePaid' : 'PREPAID'];
+                if ($provider==='aliyun') $row+=['ZoneId'=>'zone-test','VpcAttributes'=>['VpcId'=>'vpc-test','VSwitchId'=>'subnet-test'],'SecurityGroupIds'=>['SecurityGroupId'=>['sg-one','sg-two']],'InternetChargeType'=>'PayByTraffic','InternetMaxBandwidthOut'=>5];
+                else $row+=['Placement'=>['Zone'=>'zone-test'],'VirtualPrivateCloud'=>['VpcId'=>'vpc-test','SubnetId'=>'subnet-test'],'SecurityGroupIds'=>['sg-one','sg-two'],'InternetAccessible'=>['InternetMaxBandwidthOut'=>5,'InternetChargeType'=>'TRAFFIC_POSTPAID_BY_HOUR'],'SystemDisk'=>['DiskId'=>'NEVER-COPY','DiskType'=>'CLOUD_SSD','DiskSize'=>60],'DataDisks'=>[['DiskId'=>'NEVER-COPY','DiskType'=>'CLOUD_PREMIUM','DiskSize'=>100]]];
+                $data=$provider==='aliyun' ? ['Instances'=>['Instance'=>[$row]]] : ['InstanceSet'=>[$row]];
+            } elseif ($action==='DescribeDisks') $data=['TotalCount'=>2,'Disks'=>['Disk'=>[['Type'=>'system','Size'=>60,'Category'=>'cloud_essd','PerformanceLevel'=>'PL1'],['Type'=>'data','Size'=>100,'Category'=>'cloud_ssd']]]];
+            elseif ($action==='DescribeImages') $data=$provider==='aliyun' ? ['Images'=>['Image'=>[['ImageId'=>'img-source','ImageName'=>'Ubuntu']]]] : ['ImageSet'=>[['ImageId'=>'img-source','ImageName'=>'Ubuntu']]];
+            else $data=[];
+            return ['status'=>200,'body'=>json_encode($provider==='tencent' ? ['Response'=>$data] : $data)];
+        };
+        $copy=$cloud->instanceBlueprint($account,'test-region','source-test');
+        verify($copy['disk']===60 && $copy['data_disks'][0]['size']===100 && $copy['groups']===['sg-one','sg-two'],'Complete source storage and groups '.$provider);
+        $options=$copy+['password'=>'New-password-123','token'=>'new-token','months'=>1,'clone'=>$copy];
+        foreach ([true,false] as $quote) {
+            $cloud->provisionInstance($account,'test-region',$options,$quote);
+            $request=$sameRequests[array_key_last($sameRequests)];
+            verify(!str_contains($request['body'],'NEVER-COPY'),'Must never reuse source disk IDs');
+            if ($provider==='aliyun') {
+                parse_str($request['body'],$sent);
+                verify($sent['SystemDisk_Category']==='cloud_essd' && $sent['DataDisk_1_Size']==='100' && $sent['SecurityGroupIds_2']==='sg-two','Aliyun same configuration mapping');
+            } else {
+                $sent=json_decode($request['body'],true);
+                verify($sent['SystemDisk']['DiskType']==='CLOUD_SSD' && $sent['DataDisks'][0]['DiskSize']===100 && count($sent['SecurityGroupIds'])===2,'Tencent same configuration mapping');
+            }
+        }
+    }
+    Http::$transport=$sameTransport;
+    $renewPayTransport=Http::$transport;
+    foreach (['aliyun','tencent'] as $provider) {
+        $account['provider']=$provider;$renewPayRequests=[];
+        Http::$transport=function($method,$url,$headers,$body) use ($provider,&$renewPayRequests) {
+            $renewPayRequests[]=compact('method','url','headers','body');
+            parse_str(parse_url($url,PHP_URL_QUERY) ?? '',$q);
+            if ($provider==='aliyun') {parse_str($body,$b);$params=$b+$q;$action=$params['Action'];}
+            else {$params=json_decode($body,true);$action=$headers['X-TC-Action'];}
+            if ($action==='DescribeInstances') {
+                $row=['InstanceId'=>'renew-test','InstanceChargeType'=>$provider==='aliyun' ? 'PrePaid' : 'PREPAID','RenewFlag'=>'NOTIFY_AND_AUTO_RENEW','ExpiredTime'=>'2027-01-01T00:00:00Z'];
+                $data=$provider==='aliyun' ? ['Instances'=>['Instance'=>[$row]]] : ['InstanceSet'=>[$row]];
+            } elseif ($action==='DescribeRenewalPrice') {
+                verify($params['PriceUnit']==='Year' && $params['Period']==='1' && $params['ResourceId']==='renew-test','Aliyun annual renewal quote mapping');
+                $data=['PriceInfo'=>['Price'=>['TradePrice'=>20,'Currency'=>'USD']]];
+            } elseif ($action==='InquiryPriceRenewInstances') {
+                verify($params['InstanceChargePrepaid']['Period']===12 && $params['RenewPortableDataDisk']===true,'Tencent renewal quote mapping');
+                $data=['Price'=>['InstancePrice'=>['DiscountPrice'=>20,'Currency'=>'USD']]];
+            } else {
+                if ($provider==='aliyun') verify($params['PeriodUnit']==='Year' && $params['ClientToken']==='renew-token','Aliyun renewal execution token');
+                else verify($params['InstanceChargePrepaid']['RenewFlag']==='NOTIFY_AND_AUTO_RENEW' && $params['InstanceIds']===['renew-test'],'Renewal must preserve automatic renewal and selected instance');
+                $data=['RequestId'=>'renew-ok'];
+            }
+            return ['status'=>200,'body'=>json_encode($provider==='aliyun' ? $data : ['Response'=>$data])];
+        };
+        $quote=$cloud->renewInstance($account,'region-test','renew-test',12,true);
+        verify($quote['amount']===20.0 && $quote['currency']==='USD','Normalized renewal quote '.$provider);
+        verify($cloud->renewInstance($account,'region-test','renew-test',12,false,'renew-token')['request_id']==='renew-ok','Renewal request '.$provider);
+    }
+    Http::$transport=$renewPayTransport;
     $computeOptions = ['name'=>'test','zone'=>'zone-test','type'=>'type-test','image'=>'img-test','subnet'=>'subnet-test','vpc'=>'vpc-test','group'=>'sg-test','disk'=>50,'password'=>'Test-password-123','token'=>'test-client-token'];
     foreach (['aliyun','tencent'] as $provider) {
         $account['provider'] = $provider;

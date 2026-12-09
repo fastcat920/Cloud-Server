@@ -583,6 +583,87 @@ final class Cloud
         return array_values(array_map(fn ($row)=>['value'=>$row[$id],'label'=>($row[$label] ?? $row[$id]).' · '.$row[$id], 'vpc'=>$row['VpcId'] ?? ''], $data));
     }
 
+    public function renewInstance(array $account, string $region, string $id, int $months, bool $quote, string $token = ''): array
+    {
+        if (!in_array($months,[1,2,3,6,12],true)) throw new ApiError('续费时长无效');
+        $ali=$account['provider']==='aliyun';
+        if (!$ali && $account['provider']!=='tencent') throw new ApiError('此厂商暂不支持续费');
+        $data=$this->rpc($account,'DescribeInstances',$ali ? ['RegionId'=>$region,'InstanceIds'=>json_encode([$id])] : ['InstanceIds'=>[$id]],$region);
+        $row=$ali ? ($data['Instances']['Instance'][0] ?? []) : ($data['InstanceSet'][0] ?? []);
+        if (($row['InstanceId'] ?? '')!==$id || ($row['InstanceChargeType'] ?? '')!==($ali ? 'PrePaid' : 'PREPAID')) throw new ApiError('只能续费当前账号地域内的包年包月实例');
+        if ($ali) {
+            $params=['RegionId'=>$region,'Period'=>$months===12 ? 1 : $months];
+            if ($quote) $params+=['ResourceId'=>$id,'PriceUnit'=>$months===12 ? 'Year' : 'Month'];
+            else $params+=['InstanceId'=>$id,'PeriodUnit'=>$months===12 ? 'Year' : 'Month','ClientToken'=>$token];
+            $result=$this->rpc($account,$quote ? 'DescribeRenewalPrice' : 'RenewInstance',$params,$region,method:'POST');
+        } else {
+            $flag=$row['RenewFlag'] ?? '';
+            if (!in_array($flag,['NOTIFY_AND_AUTO_RENEW','NOTIFY_AND_MANUAL_RENEW','DISABLE_NOTIFY_AND_MANUAL_RENEW'],true)) throw new ApiError('无法读取原续费标志，已停止操作');
+            $result=$this->rpc($account,$quote ? 'InquiryPriceRenewInstances' : 'RenewInstances',['InstanceIds'=>[$id],'InstanceChargePrepaid'=>['Period'=>$months,'RenewFlag'=>$flag],'RenewPortableDataDisk'=>true],$region);
+        }
+        if (!$quote) return ['request_id'=>$result['RequestId'] ?? ''];
+        if ($ali) { $price=$result['PriceInfo']['Price'] ?? []; $amount=$price['TradePrice'] ?? null; $currency=$price['Currency'] ?? ''; }
+        else {
+            $price=$result['Price'] ?? [];
+            $amount=$price['OrderPrice']['DiscountPrice'] ?? $price['InstancePrice']['DiscountPrice'] ?? null;
+            if (!isset($price['OrderPrice']['DiscountPrice']) && isset($price['BandwidthPrice']['DiscountPrice']) && $amount!==null) $amount+=(float)$price['BandwidthPrice']['DiscountPrice'];
+            $currency=$price['InstancePrice']['Currency'] ?? (($account['site'] ?? 'china')==='international' ? 'USD' : 'CNY');
+        }
+        if ($amount===null || !is_numeric($amount) || (float)$amount<0 || $currency==='') throw new ApiError('云端未返回有效续费价格，已停止操作');
+        return ['amount'=>(float)$amount,'currency'=>$currency,'months'=>$months,'expires'=>$row['ExpiredTime'] ?? $row['ExpireTime'] ?? null,'request_id'=>$result['RequestId'] ?? ''];
+    }
+
+    public function instanceBlueprint(array $account, string $region, string $id): array
+    {
+        $ali=$account['provider']==='aliyun';
+        if (!$ali && $account['provider']!=='tencent') throw new ApiError('该厂商暂不支持新建同款');
+        $data=$this->rpc($account,'DescribeInstances',$ali ? ['RegionId'=>$region,'InstanceIds'=>json_encode([$id])] : ['InstanceIds'=>[$id]],$region);
+        $row=($ali ? ($data['Instances']['Instance'][0] ?? []) : ($data['InstanceSet'][0] ?? []));
+        if (($row['InstanceId'] ?? '')!==$id) throw new ApiError('源实例不存在或无权限');
+        $charge=$row['InstanceChargeType'] ?? '';
+        if (!in_array($charge,$ali ? ['PrePaid','PostPaid'] : ['PREPAID','POSTPAID_BY_HOUR'],true) || !empty($row['SpotStrategy']) && $row['SpotStrategy']!=='NoSpot') throw new ApiError('竞价或特殊计费实例暂不支持新建同款');
+        $disks=[];
+        if ($ali) {
+            $diskData=$this->rpc($account,'DescribeDisks',['RegionId'=>$region,'InstanceId'=>$id,'PageSize'=>100],$region);
+            $all=$diskData['Disks']['Disk'] ?? [];
+            if (($diskData['TotalCount'] ?? count($all))>count($all)) throw new ApiError('源实例磁盘过多，无法完整复制配置');
+            $system=[];
+            foreach ($all as $disk) {
+                if (($disk['Type'] ?? '')==='system') $system=$disk;
+                else $disks[]=$disk;
+            }
+        } else { $system=$row['SystemDisk'] ?? []; $disks=$row['DataDisks'] ?? []; }
+        $normalize=function ($disk) use ($ali) {
+            $type=$disk[$ali ? 'Category' : 'DiskType'] ?? '';
+            $size=(int)($disk[$ali ? 'Size' : 'DiskSize'] ?? 0);
+            if (!$size || !$type || !empty($disk['Encrypted']) || !empty($disk['Encrypt']) || !empty($disk['Shareable']) || str_starts_with(strtoupper($type),'LOCAL')) throw new ApiError('加密、共享、本地或信息不完整的磁盘暂不支持同款创建');
+            return ['type'=>$type,'size'=>$size,'performance'=>$disk['PerformanceLevel'] ?? ''];
+        };
+        $system=$normalize($system);
+        $network=$ali ? ($row['VpcAttributes'] ?? []) : ($row['VirtualPrivateCloud'] ?? []);
+        $subnet=$network[$ali ? 'VSwitchId' : 'SubnetId'] ?? '';
+        $groups=$ali ? ($row['SecurityGroupIds']['SecurityGroupId'] ?? []) : ($row['SecurityGroupIds'] ?? []);
+        if (!$subnet || !$groups) throw new ApiError('源实例缺少 VPC 或安全组配置，暂不支持复制');
+        $internet=$row['InternetAccessible'] ?? [];
+        if (!empty($internet['BandwidthPackageId'])) throw new ApiError('共享带宽包实例暂不支持同款创建');
+        $networkCharge=$ali ? ($row['InternetChargeType'] ?? '') : ($internet['InternetChargeType'] ?? '');
+        $bandwidth=(int)($ali ? ($row['InternetMaxBandwidthOut'] ?? 0) : ($internet['InternetMaxBandwidthOut'] ?? 0));
+        if ($bandwidth>0 && !in_array($networkCharge,$ali ? ['PayByTraffic','PayByBandwidth'] : ['TRAFFIC_POSTPAID_BY_HOUR','BANDWIDTH_POSTPAID_BY_HOUR','BANDWIDTH_PREPAID'],true)) throw new ApiError('该公网计费模式暂不支持复制');
+        $image=$row['ImageId'] ?? '';
+        $imageData=$this->rpc($account,'DescribeImages',$ali ? ['RegionId'=>$region,'ImageId'=>$image] : ['ImageIds'=>[$image]],$region);
+        $imageRow=($ali ? ($imageData['Images']['Image'][0] ?? []) : ($imageData['ImageSet'][0] ?? []));
+        if (($imageRow['ImageId'] ?? '')!==$image) throw new ApiError('原镜像已失效或无权限，请使用普通创建选择替代镜像');
+        $result=['source_id'=>$id,'name'=>($row['InstanceName'] ?? 'server').'-copy','zone'=>$ali ? ($row['ZoneId'] ?? '') : ($row['Placement']['Zone'] ?? ''),
+            'type'=>$row['InstanceType'] ?? '', 'image'=>$image,'image_label'=>$imageRow['ImageName'] ?? $image,
+            'subnet'=>$subnet,'vpc'=>$network['VpcId'] ?? '', 'group'=>$groups[0],'groups'=>$groups,
+            'disk'=>$system['size'],'system_disk'=>$system,'data_disks'=>array_map($normalize,$disks),
+            'public_ip'=>$bandwidth>0 ? 'yes' : 'no','bandwidth'=>$bandwidth,
+            'network_charge'=>in_array($networkCharge,['PayByTraffic','TRAFFIC_POSTPAID_BY_HOUR'],true) ? 'traffic' : 'bandwidth',
+            'charge_type'=>in_array($charge,['PrePaid','PREPAID'],true) ? 'monthly' : 'hourly'];
+        $result['checksum']=hash('sha256',json_encode($result,JSON_THROW_ON_ERROR));
+        return $result;
+    }
+
     public function provisionInstance(array $account, string $region, array $options, bool $quote = false): array
     {
         $public = ($options['public_ip'] ?? 'no') === 'yes';
@@ -599,6 +680,18 @@ final class Cloud
                 'Password'=>$options['password'],'ClientToken'=>$options['token'],
                 'SystemDisk.Size'=>$options['disk'],
             ];
+            if (!empty($options['clone'])) {
+                $copy=$options['clone'];
+                $params['SystemDisk.Category']=$copy['system_disk']['type'];
+                if ($copy['system_disk']['performance']!=='') $params['SystemDisk.PerformanceLevel']=$copy['system_disk']['performance'];
+                unset($params['SecurityGroupId']);
+                foreach (array_values(array_unique(array_merge([$options['group']],$copy['groups']))) as $i=>$group) $params['SecurityGroupIds.'.($i+1)]=$group;
+                foreach ($copy['data_disks'] as $i=>$disk) {
+                    $params['DataDisk.'.($i+1).'.Size']=$disk['size'];
+                    $params['DataDisk.'.($i+1).'.Category']=$disk['type'];
+                    if ($disk['performance']!=='') $params['DataDisk.'.($i+1).'.PerformanceLevel']=$disk['performance'];
+                }
+            }
             if ($prepaid) $params = array_replace($params, ['InstanceChargeType'=>'PrePaid','Period'=>$months,'PeriodUnit'=>'Month','AutoRenew'=>!empty($options['auto_renew']) ? 'true' : 'false','AutoRenewPeriod'=>$months]);
             if ($quote) {
                 unset($params['Password'],$params['ClientToken'],$params['InstanceChargeType'],$params['Amount'],$params['AutoRenew'],$params['AutoRenewPeriod']);
@@ -616,6 +709,12 @@ final class Cloud
                 'InternetAccessible'=>['PublicIpAssigned'=>$public,'InternetMaxBandwidthOut'=>$bandwidth,
                     'InternetChargeType'=>$traffic ? 'TRAFFIC_POSTPAID_BY_HOUR' : 'BANDWIDTH_POSTPAID_BY_HOUR'],
             ];
+            if (!empty($options['clone'])) {
+                $copy=$options['clone'];
+                $params['SystemDisk']['DiskType']=$copy['system_disk']['type'];
+                $params['SecurityGroupIds']=array_values(array_unique(array_merge([$options['group']],$copy['groups'])));
+                $params['DataDisks']=array_map(fn ($disk)=>['DiskType'=>$disk['type'],'DiskSize'=>$disk['size']],$copy['data_disks']);
+            }
             if ($prepaid) {
                 $params['InstanceChargeType'] = 'PREPAID';
                 $params['InstanceChargePrepaid'] = ['Period'=>$months,'RenewFlag'=>!empty($options['auto_renew']) ? 'NOTIFY_AND_AUTO_RENEW' : 'NOTIFY_AND_MANUAL_RENEW'];
