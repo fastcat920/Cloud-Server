@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+const src=await readFile(new URL('../assets/app.js',import.meta.url),'utf8');
+const code=src.slice(src.indexOf('  "security.rule.edit": (d)'),src.indexOf('  "security.groups": async'));
+let callback,markup,calls=0;
+const sandbox={JSON,account:()=>({provider:'aliyun'}),e:String,select:()=>'',field:(...args)=>args.join(' '),modal:(_title,_desc,body,fn)=>{markup=body;callback=fn;},table:(_heads,rows)=>JSON.stringify(rows),toast(){},setTimeout(){},api:async()=>{calls++;return {results:[{port:'22',status:'success'},{port:'80',status:'unconfirmed',error:'timeout'},{port:'443',status:'skipped'}]};}};
+vm.createContext(sandbox);const actions=vm.runInContext('({'+code+'})',sandbox);
+actions['security.rule.edit']({rule:JSON.stringify({id:'',group:'sg-test',direction:'in',protocol:'TCP'}),account:1,region:'test'});
+assert.match(markup,/多个用逗号分隔/);assert.match(markup,/22,80,443,8000-9000/);
+const fieldset={},button={};
+const form={querySelector:s=>s==='fieldset'?fieldset:button};
+assert.equal(await callback(new Map([['port','22,80,443']]),form),false);
+assert.equal(calls,1);assert.match(fieldset.innerHTML,/已添加/);assert.match(fieldset.innerHTML,/未确认/);assert.match(fieldset.innerHTML,/未提交/);
+assert.equal(button.textContent,'关闭并刷新规则');await callback(new Map(),form);assert.equal(calls,1);
+console.log('PASS: multi-port form examples, partial result display and no repeat submission');

@@ -84,6 +84,12 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   assert call('config.preview',{'id':2},csrf)['data']['payload']
   backup=json.loads(call('backup',{},csrf,binary=True));assert backup['format']=='cloud-desk-v2'
   assert backup['state']['accounts'][0]['note']==note
+  ports_rule={'account_id':account_id,'region':'cn-hangzhou','group':'sg-test','id':'','direction':'in','cidr':'0.0.0.0/0','protocol':'TCP','policy':'allow','port':'22,80，443,8000-9000,22','priority':'1','confirmed':True}
+  call('security.rule.edit',{**ports_rule,'confirmed':False},csrf,422)
+  call('security.rule.edit',{**ports_rule,'port':'22,invalid'},csrf,422)
+  ports_result=call('security.rule.edit',ports_rule,csrf)['data']['results']
+  assert [row['port'] for row in ports_result]==['22','80','443','8000-9000']
+  assert all(row['status']=='success' for row in ports_result)
   servers=call('instances&account_id='+str(account_id)+'&region=cn-hangzhou')['data'];assert servers['total']==1
   assert servers['items'][0]['status_label']=='运行中' and servers['items'][0]['allowed_actions']==['stop','reboot']
   call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'start','confirmed':True},csrf,422)

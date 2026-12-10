@@ -487,6 +487,19 @@ final class Cloud
         }
         throw new ApiError('此云厂商暂不支持安全组管理');
     }
+    public static function securityPorts(string $input): array
+    {
+        $parts=explode(',',str_replace('，',',',trim($input)));
+        if (count($parts)>50) throw new ApiError('每次最多填写 50 个端口或范围');
+        $result=[];
+        foreach ($parts as $part) {
+            if (!preg_match('/^(\d{1,5})(?:\s*-\s*(\d{1,5}))?$/D',trim($part),$m)) throw new ApiError('端口格式无效，请填写如 22,80,443,8000-9000');
+            $start=(int)$m[1];$end=(int)($m[2] ?? $start);
+            if ($start<1 || $end<$start || $end>65535) throw new ApiError('端口范围须在 1 至 65535 之间，且起始值不能大于结束值');
+            $result[$start===$end ? (string)$start : "$start-$end"]=true;
+        }
+        return array_map('strval',array_keys($result));
+    }
     public function editSecurityRule(array $account, string $region, string $group, array $rule): array
     {
         [$ip, $bits] = array_pad(explode('/', $rule['cidr'], 2), 2, '');
@@ -496,18 +509,29 @@ final class Cloud
         }
         $protocol = $rule['protocol'];
         if (!in_array($protocol, ['TCP','UDP','ALL','ICMP','ICMPV6','GRE'], true) || !in_array($rule['policy'], ['allow','deny'], true) || !in_array($rule['direction'], ['in','out'], true)) throw new ApiError('规则类型无效');
-        $start = $end = 0;
-        if (in_array($protocol, ['TCP','UDP'], true)) {
-            if (!preg_match('/^(\d{1,5})(?:-(\d{1,5}))?$/D', $rule['port'], $ports)) throw new ApiError('请输入单个端口或范围，如 80-90');
-            $start = (int)$ports[1];
-            $end = (int)($ports[2] ?? $start);
-            if ($start < 1 || $end < $start || $end > 65535) throw new ApiError('端口范围无效');
-        }
+        $portList=in_array($protocol,['TCP','UDP'],true) ? self::securityPorts($rule['port']) : ['ALL'];
+        if ($rule['id']!=='' && count($portList)>1) throw new ApiError('编辑单条规则时请保留单个端口或范围；多个端口请使用添加规则');
+        $ports=explode('-',$portList[0]);$start=(int)$ports[0];$end=(int)($ports[1] ?? $start);
         $out = $rule['direction'] === 'out';
         if ($account['provider'] === 'aliyun') {
             if ($rule['id'] !== '' && !preg_match('/^sgr-[a-z0-9]+$/iD', $rule['id'])) throw new ApiError('规则 ID 无效');
             $addressField = ($ipv6 ? 'Ipv6' : '').($out ? 'DestCidrIp' : 'SourceCidrIp');
             $operation = $rule['id'] === '' ? ($out ? 'AuthorizeSecurityGroupEgress' : 'AuthorizeSecurityGroup') : ($out ? 'ModifySecurityGroupEgressRule' : 'ModifySecurityGroupRule');
+            if (count($portList)>1) {
+                $results=[];
+                foreach ($portList as $port) {
+                    try {
+                        $response=$this->editSecurityRule($account,$region,$group,array_replace($rule,['port'=>$port]));
+                        $results[]=['port'=>$port,'status'=>'success','request_id'=>$response['RequestId'] ?? null];
+                    } catch (\RuntimeException $error) {
+                        $results[]=['port'=>$port,'status'=>'unconfirmed','error'=>$error->getMessage()];
+                        // Stop after an error: a timed-out write may already have taken effect.
+                        foreach (array_slice($portList,count($results)) as $remaining) $results[]=['port'=>$remaining,'status'=>'skipped'];
+                        break;
+                    }
+                }
+                return ['results'=>$results];
+            }
             return $this->rpc($account, $operation, [
                 'RegionId'=>$region, 'SecurityGroupId'=>$group, 'SecurityGroupRuleId'=>$rule['id'],
                 'IpProtocol'=>strtolower($protocol), 'PortRange'=>in_array($protocol,['TCP','UDP'],true) ? "$start/$end" : '-1/-1',
@@ -523,9 +547,16 @@ final class Cloud
                 'Action'=>$rule['policy'] === 'allow' ? 'ACCEPT' : 'DROP', 'PolicyDescription'=>$rule['description'],
             ];
             if ($rule['id'] === '') unset($policy['PolicyIndex']);
-            return $this->rpc($account, $rule['id'] === '' ? 'CreateSecurityGroupPolicies' : 'ReplaceSecurityGroupPolicy', [
-                'SecurityGroupId'=>$group, 'SecurityGroupPolicySet'=>['Version'=>$rule['version'], ($out ? 'Egress' : 'Ingress')=>[$policy]],
-            ], $region, service:'vpc');
+            $policies=array_map(fn($port)=>array_replace($policy,['Port'=>$port]),$portList);
+            try { $response=$this->rpc($account, $rule['id'] === '' ? 'CreateSecurityGroupPolicies' : 'ReplaceSecurityGroupPolicy', [
+                'SecurityGroupId'=>$group, 'SecurityGroupPolicySet'=>['Version'=>$rule['version'], ($out ? 'Egress' : 'Ingress')=>$policies],
+            ], $region, service:'vpc'); }
+            catch (\RuntimeException $error) {
+                if (count($portList)===1) throw $error;
+                return ['results'=>array_map(fn($port)=>['port'=>$port,'status'=>'unconfirmed','error'=>$error->getMessage()],$portList)];
+            }
+            if (count($portList)>1) return ['results'=>array_map(fn($port)=>['port'=>$port,'status'=>'success','request_id'=>$response['RequestId'] ?? null],$portList)];
+            return $response;
         }
         throw new ApiError('此云厂商暂不支持编辑安全组');
     }

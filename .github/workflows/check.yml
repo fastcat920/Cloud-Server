@@ -13,9 +13,9 @@ jobs:
         run: node --check assets/app.js && node --check assets/ui.js && node --check assets/config-form.js && node --check assets/gtm.js && node --check assets/notifications.js && node --check assets/server-network.js
       - name: Recursive configuration form tests
         run: node tests/config-form.mjs && node tests/config-edit.mjs && node tests/gtm-form.mjs
-      - run: node tests/dns-form.mjs && node tests/network-form.mjs && node tests/operation-ui.mjs && node tests/refund-ui.mjs
+      - run: node tests/dns-form.mjs && node tests/network-form.mjs && node tests/operation-ui.mjs && node tests/refund-ui.mjs && node tests/security-ports-ui.mjs
       - name: Native unit tests
-        run: php tests/unit.php && php tests/refunds.php && php tests/networks.php && php tests/default-template.php && php tests/reliability.php && php tests/gtm.php && php tests/gtm-isolation.php && php tests/notifications.php
+        run: php tests/unit.php && php tests/refunds.php && php tests/security-ports.php && php tests/networks.php && php tests/default-template.php && php tests/reliability.php && php tests/gtm.php && php tests/gtm-isolation.php && php tests/notifications.php
       - name: Isolated HTTP integration tests
         run: PHP_BINARY=php python3 tests/integration.py && PHP_BINARY=php python3 tests/notifications-http.py
       - name: HTTPS connection reuse tests

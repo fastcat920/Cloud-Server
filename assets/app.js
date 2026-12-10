@@ -1568,16 +1568,28 @@ const actions = {
     const rule = JSON.parse(d.rule);
     const isAliyun = account(d.account)?.provider === "aliyun";
     const options = (values) => values.map((value) => ({ value, label: value }));
-    modal("编辑安全组规则", `${rule.group} · ${rule.direction === "in" ? "入站" : "出站"}。修改会影响所有使用该安全组的资源。`,
+    let completed = false;
+    modal(rule.id === "" ? "添加安全组规则" : "编辑安全组规则", `${rule.group} · ${rule.direction === "in" ? "入站" : "出站"}。修改会影响所有使用该安全组的资源。`,
       `<fieldset class="gtm-fieldset"><legend>访问规则</legend><div class="form-grid">${field("cidr", "IP 网段（CIDR）", rule.cidr, "text", "required")}${
         select("protocol", "协议", options(["TCP","UDP","ALL","ICMP","ICMPV6","GRE"]), rule.protocol)}${
-        field("port", "端口或范围（ALL 时忽略）", rule.protocol === "ALL" ? "" : rule.port)}${
+        field("port", rule.id === "" ? "端口或范围（多个用逗号分隔）" : "端口或范围", rule.protocol === "ALL" ? "" : rule.port, "text", 'placeholder="22,80,443,8000-9000"') + '<p class="help">仅 TCP / UDP 使用端口；其他协议忽略此项。添加时支持中英文逗号，重复项自动去重。</p>'}${
         select("policy", "策略", [{ value:"allow", label:"允许" }, { value:"deny", label:"拒绝" }], rule.policy)}${
         isAliyun ? field("priority", "优先级", rule.priority, "number", "min=1 max=100 required") : ""}${
         field("description", "说明", rule.description)}</div></fieldset>`,
-      async (form) => {
-        await api("security.rule.edit", { ...rule, ...Object.fromEntries(form), confirmed:true, account_id:d.account, region:d.region });
+      async (data, form) => {
+        if (completed) {
+          setTimeout(() => actions["security.rules"]({id:rule.group}).catch(error => toast(error.message,true)), 0);
+          return;
+        }
+        const result = await api("security.rule.edit", { ...rule, ...Object.fromEntries(data), confirmed:true, account_id:d.account, region:d.region });
+        completed = true;
+        if (result.results?.length) {
+          form.querySelector("fieldset").innerHTML = `<legend>添加结果</legend>${table(["端口", "结果"], result.results.map(row => [e(row.port), row.status === "success" ? "已添加" : row.status === "skipped" ? "未提交" : `未确认，请先刷新规则核对：${e(row.error)}`]))}<p class="help">每个端口或范围对应一条规则。已添加的规则会保留；未确认的规则请先核对云端状态，避免重复添加。</p>`;
+          form.querySelector('[type="submit"]').textContent = "关闭并刷新规则";
+          return false;
+        }
         toast("安全组规则已保存");
+        setTimeout(() => actions["security.rules"]({id:rule.group}).catch(error => toast(error.message,true)), 0);
       }, "确认保存");
   },
   "security.groups": async (d) => {

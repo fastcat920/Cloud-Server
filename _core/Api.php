@@ -415,13 +415,13 @@ final class Api
                 $this->confirmation();
                 $rule = [];
                 foreach (['id','direction','cidr','protocol','policy','port','version','description','priority'] as $key) {
-                    $rule[$key] = $this->text($key, $key==='description' ? 255 : 100, !in_array($key,['id','port','version','description','priority'],true));
+                    $rule[$key] = $this->text($key, $key==='port' ? 1000 : ($key==='description' ? 255 : 100), !in_array($key,['id','port','version','description','priority'],true));
                 }
                 if ($rule['priority'] !== '' && (!ctype_digit($rule['priority']) || (int)$rule['priority'] < 1 || (int)$rule['priority'] > 100)) throw new ApiError('优先级须在 1 至 100 之间');
                 if ($rule['priority'] === '') $rule['priority'] = '1';
                 $result = $this->cloud->editSecurityRule($this->account(),$this->region(),$group,$rule);
                 $this->record('security.rule.edit',$group.'/'.$rule['id']);
-                return ['request_id'=>$result['RequestId'] ?? null];
+                return ['request_id'=>$result['RequestId'] ?? null,'results'=>$result['results'] ?? []];
             case 'instance.blueprint':return $this->cloud->instanceBlueprint($this->account(),$this->region(),$this->text('instance',100));
             case 'instance.quote':case 'instance.create':case 'instance.reinstall':
                 $this->limited('instance.mutation',8,60);
