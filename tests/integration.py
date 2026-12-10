@@ -85,6 +85,18 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   backup=json.loads(call('backup',{},csrf,binary=True));assert backup['format']=='cloud-desk-v2'
   assert backup['state']['accounts'][0]['note']==note
   servers=call('instances&account_id='+str(account_id)+'&region=cn-hangzhou')['data'];assert servers['total']==1
+  assert servers['items'][0]['status_label']=='运行中' and servers['items'][0]['allowed_actions']==['stop','reboot']
+  call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'start','confirmed':True},csrf,422)
+  refund={'account_id':account_id,'region':'cn-hangzhou','instance':'i-refund-test'}
+  call('instance.refund.quote',refund,expected=419)
+  refund_quote=call('instance.refund.quote',refund,csrf)['data']
+  assert refund_quote['amount']==15 and refund_quote['currency']=='USD'
+  refund_submit={**refund,'quote_token':refund_quote['token'],'confirmed':True}
+  call('instance.refund.submit',{**refund_submit,'confirmed':False},csrf,422)
+  call('instance.refund.submit',{**refund_submit,'region':'other-region'},csrf,422)
+  assert call('instance.refund.submit',refund_submit,csrf)['data']['order_id']=='order-refund-test'
+  call('instance.refund.submit',refund_submit,csrf,422)
+  assert 'refund_quotes' not in call('overview')['data'] and 'refund_operations' not in call('overview')['data']
   call('instance.renew.submit',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','months':1,'quote_token':'missing','confirmed':True},csrf,422)
   renewal={'account_id':account_id,'region':'cn-hangzhou','instance':'i-renew-test','months':1}
   quote=call('instance.renew.quote',renewal,csrf)['data']
@@ -95,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   assert call('instance.renew.submit',submit,csrf)['data']['request_id']=='renew-test-success'
   call('instance.renew.submit',submit,csrf,422)
   call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'stop','confirmed':False},csrf,422)
-  call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'start','confirmed':True},csrf)
+  call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'stop','confirmed':True},csrf)
   call('plan.save',{'id':1,'name':'Legacy clients','clients':'1.x','template_id':1,'targets':[target_id]},csrf)
   result=call('config.publish',{'id':1,'targets':[target_id]},csrf)['data'];assert result[0]['status']=='success',result
   replacement=call('config.save',{'id':1,'content':{'domains':[],'unknown_legacy':True},'mode':'plain'},csrf)['data'];assert replacement!=1

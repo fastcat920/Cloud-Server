@@ -289,7 +289,7 @@ try {
         $account['provider'] = $provider;
         $result = $cloud->instances($account, 'test-region', 2, 'org-test');
         verify($result['items'][0]['memory'] === 4 || $result['items'][0]['memory'] === 4.0, 'Instance normalization');
-        $cloud->instanceAction($account, 'test-region', $result['items'][0]['id'], 'start');
+        $cloud->instanceAction($account, 'test-region', $result['items'][0]['id'], 'stop');
         $list = $objects->list($account, 'test-region', 'test-bucket');
         verify($list['next'] === 'a.txt' && $list['items'][0]['directory'], 'Object XML parsing');
         $objects->request($account, 'PUT', 'test-region', 'test-bucket', '目录/a.txt', body:'payload');

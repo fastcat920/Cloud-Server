@@ -539,13 +539,13 @@ function serversView() {
         ["服务器", "运行状态", "IP 地址", "配置", "可用区", "到期时间", "自动续费", "操作"],
         c.items.map((r) => [
           `<strong>${e(r.name)}</strong><span class="secondary mono">${e(r.id)}</span>`,
-          badge(r.status, /Running|RUNNING/.test(r.status) ? "good" : ""),
+          badge(r.status_label || "未知状态", r.status_kind || ""),
           `<span class="mono">${e(r.ip || "无公网 IP")}</span><span class="secondary mono">${e(r.private_ip || "")}</span>`,
           e(`${r.cpu ?? "—"} 核 / ${r.memory ?? "—"} GB`),
           e(r.zone),
           e(date(r.expires)),
           r.renewal_supported ? (typeof r.auto_renew === "boolean" ? `<button type="button" class="renewal-switch" role="switch" aria-checked="${r.auto_renew}" aria-label="${e(r.name)} 自动续费" data-action="instance.renewal" data-id="${e(r.id)}"><span></span>${r.auto_renew ? "已开启" : "已关闭"}</button>` : `<span title="${e(r.renewal_error || "云端未返回状态，请刷新")}">状态未知</span>`) : e(r.charge_type === "PostPaid" || r.charge_type === "POSTPAID_BY_HOUR" ? "按量计费" : "不适用"),
-          `<div class="toolbar">${button("开机", "instance.action", { id: r.id, operation: "start" }, "text")}${button("关机", "instance.action", { id: r.id, operation: "stop" }, "text")}${button("重启", "instance.action", { id: r.id, operation: "reboot" }, "text")}${r.renewal_supported ? button("续费", "instance.renew", {id:r.id}, "text") : ""}${supportsServerTools(c.account) ? button("新建同款", "instance.same", { id:r.id }, "text") : ""}${supportsServerTools(c.account) ? button("重装系统", "instance.reinstall", { id: r.id }, "text danger") : ""}</div>`,
+          `<div class="toolbar">${r.allowed_actions?.includes("start") ? button("开机", "instance.action", { id: r.id, operation: "start" }, "text") : `<button type="button" class="text" disabled title="当前状态不支持开机">开机</button>`}${r.allowed_actions?.includes("stop") ? button("关机", "instance.action", { id: r.id, operation: "stop" }, "text") : `<button type="button" class="text" disabled title="当前状态不支持关机">关机</button>`}${r.allowed_actions?.includes("reboot") ? button("重启", "instance.action", { id: r.id, operation: "reboot" }, "text") : `<button type="button" class="text" disabled title="当前状态不支持重启">重启</button>`}${r.renewal_supported ? button("续费", "instance.renew", {id:r.id}, "text") + button("退订退款", "instance.refund", {id:r.id}, "text danger") : ""}${supportsServerTools(c.account) ? button("新建同款", "instance.same", { id:r.id }, "text") : ""}${supportsServerTools(c.account) ? button("重装系统", "instance.reinstall", { id: r.id }, "text danger") : ""}</div>`,
         ]),
       ),
       badge(`${c.total || 0} 台`),
@@ -1764,6 +1764,27 @@ const actions = {
         await queryResources();
       },
     );
+  },
+  "instance.refund": async (d) => {
+    const c = { ...ctx() };
+    const args = {account_id:c.account,region:c.region,instance:d.id};
+    const quote = await api("instance.refund.quote", args);
+    let usable = true;
+    modal("退订退款", "云端报价有效期 5 分钟；提交后停止服务，请先备份。",
+      `<p><strong>${e(quote.name)}</strong> · ${e(quote.instance)} · ${e(c.region)}</p><p>可退金额：<strong>${e(quote.amount)} ${e(quote.currency)}</strong></p><p>当前状态：${e(quote.status)}</p><div class="notice warn">${e(quote.impact)}</div>${quote.detail ? `<p>${e(quote.detail)}</p>` : ""}`,
+      async (_data, form) => {
+        if (!usable) return;
+        usable = false;
+        try {
+          const result = await api("instance.refund.submit", {...args,quote_token:quote.token,confirmed:true});
+          toast("退订已提交，请到云端核对退款到账情况" + (result.order_id ? `，订单 ${result.order_id}` : ""));
+          queryResources().catch(() => toast("请刷新实例列表确认状态"));
+        } catch (error) {
+          form.querySelector(".dialog-error").textContent = error.message;
+          form.querySelector('[type="submit"]').textContent = "关闭";
+          return false;
+        }
+      }, "确认退订退款", true);
   },
   "instance.action": (d) => {
     const c = { ...ctx() };

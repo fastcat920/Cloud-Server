@@ -90,7 +90,7 @@ final class Api
     }
     private function safe(array $state): array
     {
-        unset($state['network_jobs'],$state['renewal_quotes'],$state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs'],$state['certificates']);
+        unset($state['refund_quotes'],$state['refund_operations'],$state['network_jobs'],$state['renewal_quotes'],$state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs'],$state['certificates']);
         $state['restore_backups'] = array_map('basename',glob($this->store->directory().'/backups/before-restore-*.php') ?: []);
         rsort($state['restore_backups']);
         foreach ($state['versions'] as &$v) $v['edit_token'] = Checks::token($v);
@@ -493,6 +493,17 @@ final class Api
                 $this->record('instance.renew.submit',$id);
                 try { return $this->cloud->renewInstance($a,$region,$id,$months,false,$token); }
                 catch (\RuntimeException $error) { throw new ApiError('续费未获成功确认，请先核对云端订单与到期时间，避免重复扣款：'.$error->getMessage()); }
+            case 'instance.refund.quote':case 'instance.refund.submit':
+                $this->limited('instance.refund',8,60);
+                $a=$this->account();$region=$this->region();$id=$this->text('instance',100);
+                $refunds=new Refunds($this->cloud,$this->store);
+                if ($action==='instance.refund.quote') return $refunds->quote($a,$region,$id);
+                $this->confirmation();
+                $this->record('instance.refund.request',$a['name'].'/'.$id);
+                try { $result=$refunds->submit($a,$region,$id,$this->text('quote_token',48)); }
+                catch (\Throwable $error) { $this->record('instance.refund.failed',$id.' '.$error->getMessage());throw $error; }
+                $this->record('instance.refund.submitted',$id.' '.$result['request_id']);
+                return $result;
             case 'instance.renewal':
                 $this->limited('instance.renewal',10,60);
                 $id=$this->text('instance',100);

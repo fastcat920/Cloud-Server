@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CloudDesk;
 
 require_once __DIR__.'/Networks.php';
+require_once __DIR__.'/Refunds.php';
 
 final class CloudResponseError extends \RuntimeException
 {
@@ -388,6 +389,7 @@ final class Cloud
             $rows[$index]['auto_renew']=$known ? in_array($flag,['AutoRenewal','NOTIFY_AND_AUTO_RENEW'],true) : null;
             $rows[$index]['renewal_error']=$renewalError;
             $rows[$index]['charge_type']=$r['InstanceChargeType'] ?? '';
+            $rows[$index]+=self::instanceState($rows[$index]['status']);
         }
         return ['items' => $rows,'total' => (int)($data['TotalCount'] ?? count($rows))];
     }
@@ -734,6 +736,27 @@ final class Cloud
         }
         throw new ApiError('此云厂商暂不支持重装系统');
     }
+    public static function instanceState(string $status): array
+    {
+        $key=strtoupper($status);
+        $labels=['RUNNING'=>'运行中','STOPPED'=>'已关机','PENDING'=>'创建中','STARTING'=>'开机中','STOPPING'=>'关机中','REBOOTING'=>'重启中','SHUTDOWN'=>'待销毁','TERMINATING'=>'销毁中','DELETED'=>'已释放','RECYCLING'=>'回收中','LAUNCH_FAILED'=>'创建失败','ENTER_RESCUE_MODE'=>'进入救援模式中','RESCUE_MODE'=>'救援模式','EXIT_RESCUE_MODE'=>'退出救援模式中','INITIALIZING'=>'初始化中'];
+        return ['status_label'=>$labels[$key] ?? '未知状态','status_kind'=>$key==='RUNNING' ? 'good' : ($key==='LAUNCH_FAILED' ? 'bad' : ''),'allowed_actions'=>$key==='RUNNING' ? ['stop','reboot'] : ($key==='STOPPED' ? ['start'] : [])];
+    }
+    public function instanceDetail(array $account, string $region, string $id, string $project=''): array
+    {
+        $p=$account['provider'];
+        $params=match($p) {
+            'aliyun'=>['RegionId'=>$region,'InstanceIds'=>json_encode([$id])],
+            'tencent'=>['InstanceIds'=>[$id]],
+            'ucloud'=>array_filter(['Region'=>$region,'UHostIds.0'=>$id,'ProjectId'=>$project],fn($v)=>$v!==''),
+            default=>throw new ApiError('此厂商不支持实例操作')
+        };
+        $data=$this->rpc($account,$p==='ucloud' ? 'DescribeUHostInstance' : 'DescribeInstances',$params,$region);
+        foreach ($data['Instances']['Instance'] ?? $data['InstanceSet'] ?? $data['UHostSet'] ?? [] as $row) {
+            if (($row['InstanceId'] ?? $row['UHostId'] ?? '')===$id) return $row;
+        }
+        throw new ApiError('当前账号和地域中未找到此实例，请刷新列表');
+    }
     public function instanceAction(array $account, string $region, string $id, string $operation, string $project = ''): array
     {
         $actions = ['aliyun' => ['start' => 'StartInstance','stop' => 'StopInstance','reboot' => 'RebootInstance'],'tencent' => ['start' => 'StartInstances','stop' => 'StopInstances','reboot' => 'RebootInstances'],'ucloud' => ['start' => 'StartUHostInstance','stop' => 'StopUHostInstance','reboot' => 'RebootUHostInstance']];
@@ -741,6 +764,9 @@ final class Cloud
         $params = match($account['provider']) {
             'aliyun' => ['RegionId' => $region,'InstanceId' => $id],'tencent' => ['InstanceIds' => [$id]],default => array_filter(['Region' => $region,'UHostId' => $id,'ProjectId' => $project], fn ($v) => $v !== '')
         };
+        $row=$this->instanceDetail($account,$region,$id,$project);
+        $state=self::instanceState($row['Status'] ?? $row['InstanceState'] ?? $row['State'] ?? '');
+        if (!in_array($operation,$state['allowed_actions'],true)) throw new ApiError('实例当前为'.$state['status_label'].'，不能执行此操作，请刷新列表');
         return $this->rpc($account, $action, $params, $region);
     }
     public function cloudflare(array $account, string $method, string $path, array $data = []): array

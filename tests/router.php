@@ -24,6 +24,9 @@ CloudDesk\Http::$transport = function ($method, $url, $headers, $body) {
         require_once __DIR__.'/network-fixture.php';
         return networkFixture($host,str_contains($host,'tencentcloudapi.com') ? json_decode($body,true) : $query,$headers);
     }
+    if (($query['Action'] ?? '')==='InquiryPriceRefundInstance') return ['status'=>200,'body'=>json_encode(['Success'=>true,'RequestId'=>'refund-quote','Data'=>['InstanceId'=>'i-refund-test','RefundAmount'=>15,'Currency'=>'USD']])];
+    if (($query['Action'] ?? '')==='RefundInstance') return ['status'=>200,'body'=>json_encode(['Success'=>true,'RequestId'=>'refund-submit','Data'=>['OrderId'=>'order-refund-test']])];
+    if (str_contains($host,'ecs.aliyuncs.com') && ($query['Action'] ?? '')==='DescribeInstances' && str_contains($query['InstanceIds'] ?? '','i-refund-test')) return ['status'=>200,'body'=>json_encode(['Instances'=>['Instance'=>[['InstanceId'=>'i-refund-test','InstanceChargeType'=>'PrePaid','Status'=>'Running','InstanceName'=>'Refund test']]]])];
     if (str_contains($host,'ecs.aliyuncs.com') && ($query['Action'] ?? '')==='DescribeRenewalPrice') return ['status'=>200,'body'=>json_encode(['PriceInfo'=>['Price'=>['TradePrice'=>20,'Currency'=>'USD']]])];
     if (str_contains($host,'ecs.aliyuncs.com') && ($query['Action'] ?? '')==='RenewInstance') return ['status'=>200,'body'=>json_encode(['RequestId'=>'renew-test-success'])];
     if (str_contains($host,'ecs.aliyuncs.com') && ($query['Action'] ?? '')==='DescribeInstances' && str_contains($query['InstanceIds'] ?? '','i-renew-test')) return ['status'=>200,'body'=>json_encode(['Instances'=>['Instance'=>[['InstanceId'=>'i-renew-test','InstanceChargeType'=>'PrePaid','ExpiredTime'=>'2027-01-01T00:00:00Z']]]])];
