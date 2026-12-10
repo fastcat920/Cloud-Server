@@ -100,6 +100,22 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   cf_id=call('account.save',{'name':'CF','provider':'cloudflare','enabled':True,'token':'test-token'},csrf)['data']
   assert call('cf.zones&account_id='+str(cf_id))['data']['result'][0]['id']=='test-zone'
   dns=call('dns.list&account_id='+str(account_id)+'&domain=example.com')['data'];assert dns['TotalCount']==1 and dns['TtlOptions']==[60,600,1800,3600]
+  # Inline network provisioning is authenticated, resumable and does not create a server.
+  network={'account_id':account_id,'region':'cn-hangzhou','mode':'new','zone':'zone-a','vpc_id':'','vpc_name':'Servers','vpc_cidr':'10.2.0.0/16','subnet_name':'Servers','subnet_cidr':'10.2.0.0/24','token':'a'*32}
+  call('network.create',network,expected=419)
+  catalog=call('network.catalog&account_id='+str(account_id)+'&region=cn-hangzhou')['data']
+  assert len(catalog['subnets'])==1 and catalog['subnets'][0]['zone']=='zone-b'
+  assert call('network.create',network,csrf)['data']['phase']=='wait_vpc'
+  assert call('network.create',network,csrf)['data']['phase']=='wait_subnet'
+  created=call('network.create',network,csrf)['data']
+  assert created['phase']=='done'
+  assert call('network.create',network,csrf)['data']['subnet_id']==created['subnet_id']
+  assert len(call('network.catalog&account_id='+str(account_id)+'&region=cn-hangzhou')['data']['subnets'])==2
+  call('network.create',{**network,'zone':'zone-b'},csrf,422)
+  options={'account_id':account_id,'region':'cn-hangzhou','zone':'zone-a','type':'type-test','name':'test','image':'img-test','subnet':'vsw-test','vpc':'vpc-test','group':'sg-test','disk':50,'public_ip':'no','token':'test-token'}
+  call('instance.quote',options,csrf,422)
+  options.update(zone='zone-b',vpc='wrong-vpc')
+  call('instance.quote',options,csrf,422)
   # Multipart restore verifies encrypted credentials are rewrapped, not copied under a wrong key.
   def multipart(action,fields,content):
    boundary='native-test-boundary';body=b''

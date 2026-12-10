@@ -90,7 +90,7 @@ final class Api
     }
     private function safe(array $state): array
     {
-        unset($state['renewal_quotes'],$state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs'],$state['certificates']);
+        unset($state['network_jobs'],$state['renewal_quotes'],$state['admin'],$state['rates'],$state['sequences'],$state['gtm_changes'],$state['notification_channels'],$state['notification_sources'],$state['notification_jobs'],$state['certificates']);
         $state['restore_backups'] = array_map('basename',glob($this->store->directory().'/backups/before-restore-*.php') ?: []);
         rsort($state['restore_backups']);
         foreach ($state['versions'] as &$v) $v['edit_token'] = Checks::token($v);
@@ -126,7 +126,7 @@ final class Api
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
         try {
             $write = $method === 'POST';
-            $reads = ['instance.blueprint','server.options','ssl.list','notify.list','boot','overview','regions','instances.count','security.groups','security.rules','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
+            $reads = ['network.catalog','instance.blueprint','server.options','ssl.list','notify.list','boot','overview','regions','instances.count','security.groups','security.rules','instances','buckets','objects','cf.zones','cf.records','dns.list','gtm.list','gtm.detail','gtm.pools','gtm.addresses','gtm.monitors','gtm.catalog','gtm.options','gtm.resource','gtm.references','gtm.history'];
             if (!$write && !in_array($action, $reads, true)) {
                 throw new ApiError('此操作需要 POST 请求', 405);
             }
@@ -358,6 +358,15 @@ final class Api
                     throw $e;
                 }
             case 'regions':return $this->cloud->regions($this->account());
+            case 'network.catalog':
+                $account=$this->account();$region=$this->region();$networks=new Networks($this->cloud,$this->store);
+                return $networks->catalog($account,$region)+['jobs'=>$networks->pending($account,$region)];
+            case 'network.create':
+                $this->limited('network.create',90,60);
+                $account=$this->account();$region=$this->region();$input=[];
+                foreach (['mode','zone','vpc_id','vpc_name','vpc_cidr','subnet_name','subnet_cidr'] as $key) $input[$key]=$this->text($key,100,!in_array($key,['vpc_id','vpc_name','vpc_cidr'],true));
+                $result=(new Networks($this->cloud,$this->store))->create($account,$region,$input,$this->text('token',64));
+                return $result;
             case 'server.options':return $this->cloud->serverOptions($this->account(),$this->region(),$this->text('section',20),$this->text('zone',60,false));
             case 'instances.count':return $this->cloud->instanceCount($this->account(), $this->region());
             case 'security.groups':return $this->cloud->securityGroups($this->account(), $this->region(), max(1,(int)($this->input['page'] ?? 1)));
@@ -452,6 +461,7 @@ final class Api
                     if (!hash_equals($copy['checksum'],$this->text('source_checksum',64))) throw new ApiError('源实例配置已变化，请重新打开新建同款');
                     $options['clone']=$copy;
                 }
+                (new Networks($this->cloud))->validateSelection($account,$region,$options);
                 $result = $this->cloud->provisionInstance($account,$region,$options,$quoting);
                 if ($quoting) return $result;
                 $this->record('instance.create',$account['name'].'/'.$options['name']);

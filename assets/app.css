@@ -2255,3 +2255,14 @@ body:has(.record-drawer[open]) {
   dialog.account-note-dialog form {height:100%;display:flex;flex-direction:column}
   dialog.account-note-dialog .dialog-body {flex:1;overflow:auto}
 }
+
+.server-network {border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.server-network details>summary {cursor:pointer;font-weight:600;padding:8px 0}
+.server-network .field[hidden] {display:none}
+.server-network .notice {margin:12px 0;overflow-wrap:anywhere}
+.server-network .help {white-space:pre-wrap;overflow-wrap:anywhere}
+.server-network #network-pending {display:flex;flex-wrap:wrap;gap:8px}
+.server-network #network-pending>p {flex-basis:100%}
+.server-network .toolbar {flex-wrap:wrap}
+
+.server-network [hidden] {display:none !important}

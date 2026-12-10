@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CloudDesk;
 
+require_once __DIR__.'/Networks.php';
+
 final class CloudResponseError extends \RuntimeException
 {
     public function __construct(string $message, public readonly string $providerCode='', public readonly string $requestId='', public readonly int $httpStatus=200) { parent::__construct($message); }
@@ -411,7 +413,7 @@ final class Cloud
         } else throw new ApiError('此云厂商暂不支持安全组管理');
         return ['total'=>(int)($data['TotalCount'] ?? count($groups)), 'items'=>array_map(fn ($row)=>[
             'id'=>$row['SecurityGroupId'], 'name'=>$row['SecurityGroupName'] ?? '',
-            'description'=>$row['Description'] ?? $row['SecurityGroupDesc'] ?? '',
+            'description'=>$row['Description'] ?? $row['SecurityGroupDesc'] ?? '', 'vpc'=>$row['VpcId'] ?? '',
         ], $groups)];
     }
     public function createSecurityGroup(array $account, string $region, string $name, string $description, string $vpc, string $token): array
@@ -530,20 +532,15 @@ final class Cloud
     {
         $aliyun = $account['provider'] === 'aliyun';
         if (!$aliyun && $account['provider'] !== 'tencent') throw new ApiError('云厂商不支持');
-        if ($section === 'vpcs' && $aliyun) {
-            $items = [];
-            for ($page=1; $page<=50; ++$page) {
-                $data = $this->rpc($account,'DescribeVpcs',['RegionId'=>$region,'PageNumber'=>$page,'PageSize'=>50],$region,service:'vpc');
-                foreach ($data['Vpcs']['Vpc'] ?? [] as $row) $items[]=['value'=>$row['VpcId'],'label'=>($row['VpcName'] ?: $row['VpcId'])];
-                if (count($items)>=(int)($data['TotalCount'] ?? 0)) return $items;
-            }
-            throw new ApiError('VPC 过多，请缩小资源范围');
+        if (in_array($section,['vpcs','subnets'],true)) {
+            $catalog=(new Networks($this))->catalog($account,$region,$section);
+            return $section==='vpcs' ? $catalog['vpcs'] : array_values(array_filter($catalog['subnets'],fn ($row)=>$zone==='' || $row['zone']===$zone));
         }
         if ($section === 'groups') {
             $items = [];
             for ($page=1; $page<=50; ++$page) {
                 $result = $this->securityGroups($account,$region,$page);
-                foreach ($result['items'] as $row) $items[]=['value'=>$row['id'],'label'=>$row['name'] ?: $row['id']];
+                foreach ($result['items'] as $row) $items[]=['value'=>$row['id'],'label'=>$row['name'] ?: $row['id'],'vpc'=>$row['vpc']];
                 if (count($items)>=$result['total']) return $items;
             }
             throw new ApiError('安全组过多，请缩小资源范围');
@@ -552,15 +549,13 @@ final class Cloud
             'zones'=>['DescribeZones',[],['Zones','Zone'],'ZoneId','LocalName'],
             'images'=>['DescribeImages',['ImageOwnerAlias'=>'system','PageSize'=>100],['Images','Image'],'ImageId','ImageName'],
             'types'=>['DescribeInstanceTypes',[],['InstanceTypes','InstanceType'],'InstanceTypeId','InstanceTypeId'],
-            'subnets'=>['DescribeVSwitches',['ZoneId'=>$zone,'PageSize'=>50],['VSwitches','VSwitch'],'VSwitchId','VSwitchName'],
         ] : [
             'zones'=>['DescribeZones',[],['ZoneSet'],'Zone','ZoneName'],
             'images'=>['DescribeImages',['Filters'=>[['Name'=>'image-type','Values'=>['PUBLIC_IMAGE']]],'Limit'=>100],['ImageSet'],'ImageId','ImageName'],
             'types'=>['DescribeZoneInstanceConfigInfos',['Filters'=>[['Name'=>'zone','Values'=>[$zone]]]],['InstanceTypeQuotaSet'],'InstanceType','InstanceTypeName'],
-            'subnets'=>['DescribeSubnets',['Filters'=>[['Name'=>'zone','Values'=>[$zone]]],'Limit'=>'100'],['SubnetSet'],'SubnetId','SubnetName'],
         ];
         [$operation,$params,$path,$id,$label] = $specs[$section] ?? throw new ApiError('选项类型无效');
-        $service = $section === 'subnets' ? 'vpc' : 'ecs';
+        $service = 'ecs';
         $data = $this->rpc($account,$operation,($aliyun ? ['RegionId'=>$region] : [])+$params,$region,service:$service);
         foreach ($path as $key) $data=$data[$key] ?? [];
         if ($section === 'types') {

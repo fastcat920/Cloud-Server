@@ -1,3 +1,4 @@
+import { preferredZone, networkFields, attachServerNetwork } from "./server-network.js";
 import { createNotifications } from "./notifications.js";
 import { createCertificates } from "./certificates.js";
 import { dnsPrefix, dnsFullName } from "./dns.js";
@@ -121,6 +122,7 @@ const readActions = new Set([
   "overview",
   "regions",
   "server.options",
+  "network.catalog",
   "instance.blueprint",
   "instances.count",
   "security.groups",
@@ -1234,6 +1236,7 @@ function securityTemplateFields(name = "template", allowEmpty = true) {
   ].map(([value,label]) => `<label style="display:flex;align-items:center;gap:10px;margin:12px 0"><input type="checkbox" name="${e(name)}" value="${value}" ${value === "linux" ? "checked" : ""}>${e(label)}</label>`).join("")}</fieldset><p class="help">所选模板合并端口，向所有 IPv4 来源放行；出站允许全部 IPv4 流量。${allowEmpty ? "全部取消则创建空安全组。" : "至少选择一项。"}IPv6 请另行添加规则。</p>`;
 }
 const subnetsForForm = new WeakMap();
+const networkForms = new WeakMap();
 async function instanceForm(reinstallId = "", sourceId = "") {
   const { account: accountId, region, items } = ctx();
   const provider = account(accountId)?.provider;
@@ -1247,13 +1250,17 @@ async function instanceForm(reinstallId = "", sourceId = "") {
   const choices = async (section, zone = "") => api("server.options", { account_id:accountId, region, section, zone });
   const copy = sourceId ? await api("instance.blueprint",{account_id:accountId,region,instance:sourceId}) : null;
   if (copy && (copy.bandwidth>100 || copy.disk>500 || !["yes","no"].includes(copy.public_ip))) throw new Error("源实例磁盘或带宽超出当前创建表单支持范围，请使用云厂商控制台创建同款");
-  const images = await choices("images");
+  const initialCalls=await Promise.allSettled(row ? [choices("images")] : [choices("images"),choices("zones"),choices("groups"),api("network.catalog",{account_id:accountId,region})]);
+  for (const result of initialCalls.slice(0,row ? 1 : 3)) if (result.status==="rejected") throw result.reason;
+  const images=initialCalls[0].value;
   if (copy && !images.some(image=>image.value===copy.image)) images.push({value:copy.image,label:copy.image_label});
-  const zones = row ? [] : await choices("zones");
-  const groups = row ? [] : await choices("groups");
-  const zone = copy?.zone || zones[0]?.value || "";
-  const types = row ? [] : await choices("types", zone);
-  const subnets = row ? [] : await choices("subnets", zone);
+  const zones=row ? [] : initialCalls[1].value;
+  const groups=row ? [] : initialCalls[2].value;
+  const initialNetworks=!row && initialCalls[3].status==="fulfilled" ? initialCalls[3].value : null;
+  const networkError=!row && initialCalls[3].status==="rejected" ? initialCalls[3].reason.message : "";
+  const zone=preferredZone(zones,initialNetworks,copy?.zone || "");
+  const types=row ? [] : await choices("types",zone);
+  const subnets=initialNetworks?.subnets.slice() || [];
   const choose = (name, label, values) => select(name, label, values.length ? values : [{value:"",label:"没有可用选项"}], values[0]?.value || "", "required");
   const imageFamily = (image) => {
     const name = image.label.toLowerCase();
@@ -1262,7 +1269,7 @@ async function instanceForm(reinstallId = "", sourceId = "") {
   const families = [...new Set(images.map(imageFamily))];
   const imageOptions = () => images.filter((image) => imageFamily(image) === families[0]);
   let quotedConfig = "";
-  const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image","public_ip","network_charge","bandwidth","charge_type","months"].map((name) => String(form.get(name) || "")));
+  const pricingKey = (form) => JSON.stringify(["zone","type","subnet","group","disk","image","public_ip","network_charge","bandwidth","charge_type","months","vpc"].map((name) => String(form.get(name) || "")));
   modal(
     row ? "重装系统" : copy ? "新建同款服务器" : "创建服务器",
     row ? `${row.name} · ${region}。重装会清除系统盘数据，请先备份。` : `${region} · 创建 1 台实例，请先选择计费方式并查询价格。`,
@@ -1271,13 +1278,15 @@ async function instanceForm(reinstallId = "", sourceId = "") {
       select("charge_type", "实例计费", [{value:"hourly",label:"按量付费"},{value:"monthly",label:"包月"}], "hourly") +
       `<div id="create-auto-renew">${check("auto_renew", "到期自动续费（按所选购买时长续费并扣款）")}</div>` +
       select("months", "购买时长", [1,2,3,6,12].map((value) => ({value,label:value + " 个月"})), 1) +
-      choose("zone", "可用区", zones) +
+      select("zone", "可用区", zones,zone,"required") +
       select("cpu_filter", "CPU 核数", [{value:"",label:"全部核数"}]) +
       select("memory_filter", "内存", [{value:"",label:"全部内存"}]) +
       choose("type", "实例规格", types) +
       '<p class="help" id="instance-spec-details" aria-live="polite"></p>' +
-      choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets) +
+      choose("vpc", "专有网络（VPC）", initialNetworks?.vpcs || []) +
+      choose("subnet", provider === "aliyun" ? "交换机" : "子网", subnets.filter(s=>s.zone===zone)) +
       choose("group", "安全组", groups) +
+      networkFields(provider) +
       `<fieldset class="gtm-fieldset"><legend>创建安全组</legend>${field("new_group_name", "新安全组名称")}${field("new_group_description", "说明", "服务器安全组")}${securityTemplateFields("new_group_template")}${button("创建并选中", "security.group.inline", { account:accountId, region, token:crypto.randomUUID() }, "text")}<p class="help">将按所选模板添加规则，创建后可继续调整。</p></fieldset>` +
       field("disk", "系统盘（GiB）", 50, "number", "required min=20 max=500") +
       select("public_ip", "公网 IPv4", [{value:"no",label:"不分配"},{value:"yes",label:"分配公网 IP"}], "no") +
@@ -1288,6 +1297,7 @@ async function instanceForm(reinstallId = "", sourceId = "") {
       field("password", row ? "登录密码（可填写原密码）" : "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}${
       field("confirmation", `输入「${expected}」确认`, "", "text", 'required autocomplete="off"')}</div>${row ? "" : '<div class="notice" id="instance-price" aria-live="polite">请先查询价格</div>'}`,
     async (form) => {
+      if (!row) networkForms.get(document.querySelector("#modal-form"))?.assertReady();
       const parameters = { ...Object.fromEntries(form), account_id:accountId, region, instance:reinstallId, token, vpc:subnets.find((item) => item.value === form.get("subnet"))?.vpc || "" };
       const key = pricingKey(form);
       if (!row && quotedConfig !== key) {
@@ -1437,26 +1447,20 @@ async function instanceForm(reinstallId = "", sourceId = "") {
       syncNetwork();details();
       if (warnings.length) form.querySelector(".dialog-error").textContent="部分原配置不可用，请选择替代选项后查询价格："+warnings.join("、");
     }
-    form.elements.zone.addEventListener("change", async () => {
-      const selected = form.elements.zone.value;
-      const submit = form.querySelector('button[type=submit]');
-      submit.disabled = true;
-      try {
-        const [nextTypes, nextSubnets] = await Promise.all([choices("types", selected), choices("subnets", selected)]);
-        if (form.elements.zone.value !== selected) return;
-        subnets.splice(0, subnets.length, ...nextSubnets);
-        types.splice(0, types.length, ...nextTypes);
-        updateFilters();
-        for (const [name, values] of [["subnet",nextSubnets]]) {
-          form.elements[name].replaceChildren(...(values.length ? values : [{value:"",label:"没有可用选项"}]).map((item) => new Option(item.label,item.value)));
-        }
-        form.querySelector(".dialog-error").textContent = "";
-      } catch (error) {
-        form.elements.type.replaceChildren();
-        form.elements.subnet.replaceChildren();
-        form.querySelector(".dialog-error").textContent = error.message;
-      } finally { if (form.elements.zone.value === selected) submit.disabled = false; }
-    });
+    networkForms.set(form,attachServerNetwork({form,provider,accountId,region,zones,initial:initialNetworks,initialError:networkError,original:copy,groups,subnets,api,
+      onInvalidate:()=>{
+        quotedConfig="";
+        form.querySelector("#instance-price").textContent="网络已变更，请重新查询价格";
+        form.querySelector('button[type=submit]').textContent="查询价格";
+      },
+      onZone:async selected=>{
+        types.splice(0,types.length);
+        form.elements.type.replaceChildren(new Option("正在读取规格…",""));
+        const nextTypes=await choices("types",selected);
+        if (!form.isConnected || form.elements.zone.value!==selected) return;
+        types.splice(0,types.length,...nextTypes);updateFilters();
+      },
+    }));
   }
 }
 
@@ -1489,6 +1493,7 @@ function securityRuleCards(group, rules, accountId, region) {
 }
 
 const actions = {
+  "server.network.refresh": async () => { await networkForms.get(document.querySelector("#modal-form"))?.refresh(); },
   "config.signing.import": () => {
     modal("导入原签名密钥", "请填写解密后的密钥，不要填写数据库密文或 APP_KEY。", field("signing_private","签名私钥（Base64）","","password",'required autocomplete="new-password" maxlength="200"') + field("signing_public","原签名公钥（Base64）","","text",'required autocomplete="off" maxlength="100"'), async (form) => {
       const keys = {signing_private:String(form.get("signing_private")).trim(),signing_public:String(form.get("signing_public")).trim()};
@@ -1511,6 +1516,7 @@ const actions = {
     const createButton = form.querySelector('[data-action="security.group.inline"]');
     if (createButton) createButton.dataset.token = crypto.randomUUID();
     form.elements.group.value = result.id;
+    networkForms.get(form)?.groupAdded({value:result.id,label:result.name,vpc:selected?.vpc || ""});
     form.elements.group.dispatchEvent(new Event("change", {bubbles:true}));
     toast(result.warning || "安全组已创建并选中，规则模板已应用", Boolean(result.warning));
   },

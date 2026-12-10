@@ -23,6 +23,7 @@ try:
     assert '"./index.php?asset=config-form.js&v=' in app
     assert '"./index.php?asset=ui.js&v=' in app
     assert '"./index.php?asset=dns.js&v=' in app
+    assert '"./index.php?asset=server-network.js&v=' in app
     assert 'export function dnsFullName' in get('?asset=dns.js').read().decode()
     assert '"./index.php?asset=notifications.js&v=' in app
     assert 'export function createNotifications' in get('?asset=notifications.js').read().decode()
