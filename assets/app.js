@@ -491,18 +491,7 @@ async function loadServerRegions(c) {
         update();
       }
     }));
-    if (current()) {
-      scan.options.sort((a, b) => Number((b.count ?? 0) > 0) - Number((a.count ?? 0) > 0));
-      const field = document.querySelector("#resource-form select[name=region]");
-      if (field) {
-        const selected = field.value;
-        const options = new Map(Array.from(field.options, (option) => [option.value, option]));
-        for (const row of scan.options) if (options.has(row.id)) field.append(options.get(row.id));
-        field.value = selected;
-      }
-    } else if (c.regionScan === scan) {
-      delete c.regionScan;
-    }
+    if (!current() && c.regionScan === scan) delete c.regionScan;
   } catch {
     if (current()) { scan.error = true; render(); }
   }
@@ -1244,7 +1233,6 @@ async function instanceForm(reinstallId = "", sourceId = "") {
   const row = reinstallId ? items.find((item) => item.id === reinstallId) : null;
   if (reinstallId && !row) throw new Error("请先刷新实例列表");
   if (row && provider === "aliyun" && row.status !== "Stopped") throw new Error("请先关闭这台 ECS，等状态变为 Stopped 后再重装");
-  const expected = row ? row.id : "确认创建";
   const token = crypto.randomUUID();
   const required = "required maxlength=100";
   const choices = async (section, zone = "") => api("server.options", { account_id:accountId, region, section, zone });
@@ -1294,8 +1282,7 @@ async function instanceForm(reinstallId = "", sourceId = "") {
       field("bandwidth", "公网带宽上限（Mbps）", 1, "number", "min=1 max=100")}${
       choose("image_family", "系统类型", families.map((name) => ({value:name,label:name}))) + choose("image", "系统版本", imageOptions())}${
       (row ? '<p class="help">公共镜像重装需要设置登录密码。可填写原密码继续使用。</p>' : "") +
-      field("password", row ? "登录密码（可填写原密码）" : "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}${
-      field("confirmation", `输入「${expected}」确认`, "", "text", 'required autocomplete="off"')}</div>${row ? "" : '<div class="notice" id="instance-price" aria-live="polite">请先查询价格</div>'}`,
+      field("password", row ? "登录密码（可填写原密码）" : "新系统登录密码", "", "password", 'required minlength="12" maxlength="30" autocomplete="new-password"')}</div>${row ? "" : '<div class="notice" id="instance-price" aria-live="polite">请先查询价格</div>'}`,
     async (form) => {
       if (!row) networkForms.get(document.querySelector("#modal-form"))?.assertReady();
       const parameters = { ...Object.fromEntries(form), account_id:accountId, region, instance:reinstallId, token, vpc:subnets.find((item) => item.value === form.get("subnet"))?.vpc || "" };
@@ -1348,9 +1335,8 @@ async function instanceForm(reinstallId = "", sourceId = "") {
         document.querySelector('#modal-form button[type=submit]').textContent = "确认价格并创建";
         return false;
       }
-      if (form.get("confirmation") !== expected) throw new Error("确认内容不一致");
       const result = await api(row ? "instance.reinstall" : "instance.create", {
-        ...Object.fromEntries(form), account_id: accountId, region, instance: reinstallId, token,
+        ...Object.fromEntries(form), account_id: accountId, region, instance: reinstallId, token, confirmed:true,
         vpc: subnets.find((item) => item.value === form.get("subnet"))?.vpc || "",
       });
       toast([row ? "重装请求已提交" : "创建请求已提交", ...(result.instances || []), result.request_id].filter(Boolean).join(" · "));
@@ -1498,8 +1484,8 @@ const actions = {
     modal("导入原签名密钥", "请填写解密后的密钥，不要填写数据库密文或 APP_KEY。", field("signing_private","签名私钥（Base64）","","password",'required autocomplete="new-password" maxlength="200"') + field("signing_public","原签名公钥（Base64）","","text",'required autocomplete="off" maxlength="100"'), async (form) => {
       const keys = {signing_private:String(form.get("signing_private")).trim(),signing_public:String(form.get("signing_public")).trim()};
       const result = await api("config.signing.check",keys);
-      setTimeout(() => modal("确认导入签名密钥", "公私钥校验通过。请与原客户端信任的公钥核对。导入前自动备份当前数据；不会推送 OSS。", field("public","校验通过的公钥",result.signing_public,"textarea","readonly") + field("confirmation","输入「导入签名密钥」确认","","text","required"), async (confirmation) => {
-        await api("config.signing.import",{...keys,confirmation:confirmation.get("confirmation")});
+      setTimeout(() => modal("确认导入签名密钥", "公私钥校验通过。请与原客户端信任的公钥核对。导入前自动备份当前数据；不会推送 OSS。", field("public","校验通过的公钥",result.signing_public,"textarea","readonly"), async () => {
+        await api("config.signing.import",{...keys,confirmed:true});
         keys.signing_private = "";
         toast("原签名密钥已导入，XOR 密钥保持不变");
         await refresh();
@@ -1532,10 +1518,10 @@ const actions = {
     }, "创建");
   },
   "security.group.template": ({id,account:accountId,region}) => {
-    modal("应用规则模板", "向该安全组添加初始规则，会影响所有绑定此安全组的资源。保留已有规则，跳过完全相同的规则。", securityTemplateFields("template",false) + field("confirmation",`输入「${id}」确认`,"","text","required"), async (form) => {
+    modal("应用规则模板", "向该安全组添加初始规则，会影响所有绑定此安全组的资源。保留已有规则，跳过完全相同的规则。", securityTemplateFields("template",false), async (form) => {
       const template = form.getAll("template").join(",");
       if (!template) throw new Error("请至少选择一个规则模板");
-      await api("security.group.template", {...Object.fromEntries(form),template,account_id:accountId,region,group:id});
+      await api("security.group.template", {...Object.fromEntries(form),template,account_id:accountId,region,group:id,confirmed:true});
       toast("规则模板已应用");
       setTimeout(() => actions["security.rules"]({id}).catch(error => toast(error.message,true)),0);
     }, "应用模板");
@@ -1545,7 +1531,7 @@ const actions = {
     if (!row || typeof row.auto_renew !== "boolean") throw new Error("请刷新读取真实续费状态");
     const accountId=c.account, region=c.region, enabled=!row.auto_renew;
     confirm(enabled ? "开启自动续费" : "关闭自动续费", enabled ? "到期将由云厂商自动续费并扣款。腾讯云按原购买周期；阿里云沿用现有续费周期，未设置时为 1 个月。" : "关闭后需要手动续费，请留意实例到期时间。",id,async()=>{
-      const result=await api("instance.renewal",{account_id:accountId,region,instance:id,enabled,confirmation:id});
+      const result=await api("instance.renewal",{account_id:accountId,region,instance:id,enabled,confirmed:true});
       await queryResources();
       toast(result.confirmed ? "云端已确认自动续费设置" : "已提交，云端状态尚未确认，请稍后刷新",!result.confirmed);
     });
@@ -1554,7 +1540,7 @@ const actions = {
     const c=ctx(), accountId=c.account, region=c.region;
     const row=c.items.find(item=>item.id===id);
     let quote=null;
-    modal("续费服务器",`${row?.name || id} · 当前到期：${date(row?.expires)}。续费保持自动续费状态，腾讯云同时续费挂载的弹性数据盘。`,select("months","续费时长",[1,2,3,6,12].map(value=>({value,label:value+" 个月"})),1) + field("confirmation",`输入「${id}」确认扣费`,"","text") + '<div id="renew-price" class="notice">请先查询续费价格</div>',async(data,form)=>{
+    modal("续费服务器",`${row?.name || id} · 当前到期：${date(row?.expires)}。续费保持自动续费状态，腾讯云同时续费挂载的弹性数据盘。`,select("months","续费时长",[1,2,3,6,12].map(value=>({value,label:value+" 个月"})),1) + '<div id="renew-price" class="notice">请先查询续费价格</div>',async(data,form)=>{
       const months=Number(data.get("months"));
       if (!quote || quote.months!==months) {
         quote=await api("instance.renew.quote",{account_id:accountId,region,instance:id,months});
@@ -1562,9 +1548,8 @@ const actions = {
         form.querySelector('button[type="submit"]').textContent="确认价格并续费";
         return false;
       }
-      if (data.get("confirmation")!==id) throw new Error("请填写实例 ID 确认扣费");
       const token=quote.token;quote=null;
-      await api("instance.renew.submit",{account_id:accountId,region,instance:id,months,quote_token:token,confirmation:id});
+      await api("instance.renew.submit",{account_id:accountId,region,instance:id,months,quote_token:token,confirmed:true});
       toast("续费请求已提交，请核对更新后的到期时间");
       if (ctx().account===accountId && ctx().region===region) {
         try { await queryResources(); } catch { toast("续费已提交，但列表刷新失败，请稍后手动刷新",true); }
@@ -1589,9 +1574,9 @@ const actions = {
         field("port", "端口或范围（ALL 时忽略）", rule.protocol === "ALL" ? "" : rule.port)}${
         select("policy", "策略", [{ value:"allow", label:"允许" }, { value:"deny", label:"拒绝" }], rule.policy)}${
         isAliyun ? field("priority", "优先级", rule.priority, "number", "min=1 max=100 required") : ""}${
-        field("description", "说明", rule.description)}${field("confirmation", `输入「${rule.group}」确认`, "", "text", "required")}</div></fieldset>`,
+        field("description", "说明", rule.description)}</div></fieldset>`,
       async (form) => {
-        await api("security.rule.edit", { ...rule, ...Object.fromEntries(form), account_id:d.account, region:d.region });
+        await api("security.rule.edit", { ...rule, ...Object.fromEntries(form), confirmed:true, account_id:d.account, region:d.region });
         toast("安全组规则已保存");
       }, "确认保存");
   },
@@ -1670,8 +1655,8 @@ const actions = {
       "删除云账号",
       "删除本地凭证，不会删除云端资源。被发布目标引用的账号不能删除。",
       a.name,
-      async (confirmation) => {
-        await api("account.delete", { id: a.id, confirmation });
+      async (confirmed) => {
+        await api("account.delete", { id: a.id, confirmed });
         toast("云账号已删除");
         await refresh();
       },
@@ -1743,7 +1728,7 @@ const actions = {
             region: c.region,
             bucket: c.bucket,
             key,
-            confirmation: key,
+            confirmed: true,
           },
           { file },
         );
@@ -1767,13 +1752,13 @@ const actions = {
       "删除云端文件",
       "此操作直接删除云端对象，请确认你已有需要的备份。",
       d.key,
-      async (confirmation) => {
+      async (confirmed) => {
         await api("object.delete", {
           account_id: c.account,
           region: c.region,
           bucket: c.bucket,
           key: d.key,
-          confirmation,
+          confirmed,
         });
         toast("文件已删除");
         await queryResources();
@@ -1786,14 +1771,14 @@ const actions = {
       { start: "开机", stop: "关机", reboot: "重启" }[d.operation] + "实例",
       `实例 ${d.id} · ${c.region}。操作可能产生费用或中断业务，提交后请刷新确认最终状态。`,
       d.id,
-      async (confirmation) => {
+      async (confirmed) => {
         await api("instance.action", {
           account_id: c.account,
           region: c.region,
           project: c.project || "",
           instance: d.id,
           operation: d.operation,
-          confirmation,
+          confirmed,
         });
         toast("请求已提交，请刷新实例状态");
         await queryResources();
@@ -1813,11 +1798,11 @@ const actions = {
       "删除解析记录",
       `${r.RR} / ${r.Type} / ${r.Value}`,
       r.RecordId,
-      async (confirmation) => {
+      async (confirmed) => {
         await api("dns.delete", {
           account_id: c.account,
           record: r.RecordId,
-          confirmation,
+          confirmed,
         });
         await queryResources();
       },
@@ -1846,12 +1831,12 @@ const actions = {
       "删除 Cloudflare 记录",
       `${r.name} / ${r.type} / ${r.content || ""}`,
       r.id,
-      async (confirmation) => {
+      async (confirmed) => {
         await api("cf.delete", {
           account_id: c.account,
           zone: c.zone,
           record: r.id,
-          confirmation,
+          confirmed,
         });
         await queryResources();
       },
@@ -1990,8 +1975,8 @@ const actions = {
       "删除发布目标",
       "仅删除本地配置，不删除存储桶或云端文件。",
       t.name,
-      async (confirmation) => {
-        await api("target.delete", { id: t.id, confirmation });
+      async (confirmed) => {
+        await api("target.delete", { id: t.id, confirmed });
         await refresh();
       },
     );
@@ -2043,12 +2028,11 @@ const actions = {
     modal(
       "恢复完整备份",
       "将覆盖当前云账号、配置和发布记录，保留当前管理员登录信息。系统会先检查备份，并自动保存恢复前快照；失败时停止恢复。",
-      field("file", "备份文件", "", "file", 'required accept=".json"') +
-        field("confirmation", "输入「恢复备份」确认", "", "text", "required"),
+      field("file", "备份文件", "", "file", 'required accept=".json"'),
       async (data, form) => {
         await api(
           "restore",
-          { confirmation: data.get("confirmation") },
+          { confirmed: true },
           { file: form.querySelector("[type=file]").files[0] },
         );
         notifications.reset();
@@ -2070,14 +2054,13 @@ const actions = {
           "",
           "password",
           'required autocomplete="off"',
-        ) +
-        field("confirmation", "输入「导入旧版」确认", "", "text", "required"),
+        ),
       async (data, form) => {
         const result = await api(
           "import.v1",
           {
             legacy_key: data.get("legacy_key"),
-            confirmation: data.get("confirmation"),
+            confirmed: true,
           },
           { file: form.querySelector("[type=file]").files[0] },
         );
@@ -2335,8 +2318,8 @@ Object.assign(actions, {
       "删除结构模板",
       "删除未使用的模板，保存过的方案及修订不受影响。",
       t.name,
-      async (confirmation) => {
-        await api("template.delete", { id: t.id, confirmation });
+      async (confirmed) => {
+        await api("template.delete", { id: t.id, confirmed });
         await refresh();
         toast("模板已删除");
       },

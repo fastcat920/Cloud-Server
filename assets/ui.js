@@ -153,22 +153,12 @@ export const showJson = (title, value) =>
     async () => {},
     "关闭",
   );
-export function confirm(title, description, expected, callback) {
+export function confirm(title, description, target, callback) {
   modal(
     title,
     description,
-    field(
-      "confirmation",
-      `输入「${expected}」确认`,
-      "",
-      "text",
-      'required autocomplete="off"',
-    ),
-    async (data) => {
-      if (data.get("confirmation") !== expected)
-        throw new Error("确认内容不一致");
-      await callback(expected);
-    },
+    `<p class="help">操作对象：${escape(target)}</p>`,
+    async () => { await callback(true); },
     "确认操作",
     true,
   );

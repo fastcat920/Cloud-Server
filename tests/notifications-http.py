@@ -47,13 +47,13 @@ with tempfile.TemporaryDirectory(prefix='notification-http-') as directory:
   # Rewrap the backup under another installation key, then import into the current installation.
   code="require '_core/Store.php';require '_core/Security.php';$b=json_decode(stream_get_contents(STDIN),true);$from=new CloudDesk\\Security($b['key']);$key=base64_encode(random_bytes(32));$to=new CloudDesk\\Security($key);foreach(['notification_channels'=>'token','notification_sources'=>'secret'] as $table=>$field){foreach($b['state'][$table] as &$r)$r[$field]=$to->encrypt($from->decrypt($r[$field]));unset($r);}$b['key']=$key;echo json_encode($b);"
   rewrapped=subprocess.run([php,'-r',code],cwd=root,input=json.dumps(exported).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True).stdout
-  boundary='notice-backup';body=('--'+boundary+'\r\nContent-Disposition: form-data; name="confirmation"\r\n\r\n恢复备份\r\n--'+boundary+'\r\nContent-Disposition: form-data; name="file"; filename="backup.json"\r\nContent-Type: application/json\r\n\r\n').encode()+rewrapped+('\r\n--'+boundary+'--\r\n').encode()
+  boundary='notice-backup';body=('--'+boundary+'\r\nContent-Disposition: form-data; name="confirmed"\r\n\r\ntrue\r\n--'+boundary+'\r\nContent-Disposition: form-data; name="file"; filename="backup.json"\r\nContent-Type: application/json\r\n\r\n').encode()+rewrapped+('\r\n--'+boundary+'--\r\n').encode()
   call('restore',body,csrf,content_type='multipart/form-data; boundary='+boundary)
   assert call('notify.list')['data']['sources'][0]['webhook_key']==key
   assert call('notify.test',{'id':channel},csrf)['data']['status']=='sent'
-  call('notify.source.rotate',{'id':source,'confirmation':str(source)},csrf)
+  call('notify.source.rotate',{'id':source,'confirmed':True},csrf)
   call(action,event,public=True,status=401)
-  call('notify.channel.delete',{'id':channel,'confirmation':str(channel)},csrf,status=422)
-  call('notify.source.delete',{'id':source,'confirmation':str(source)},csrf);call('notify.channel.delete',{'id':channel,'confirmation':str(channel)},csrf)
+  call('notify.channel.delete',{'id':channel,'confirmed':True},csrf,status=422)
+  call('notify.source.delete',{'id':source,'confirmed':True},csrf);call('notify.channel.delete',{'id':channel,'confirmed':True},csrf)
   print('PASS: unauthenticated secret-protected callback, JSON/FORM input, deduplication, no secret overview, bounds, Telegram delivery and cross-key backup restore')
  finally:proc.terminate();proc.wait()

@@ -33,7 +33,7 @@ final class Api
         if (!is_scalar($value)) {
             throw new ApiError('字段格式错误：'.$key);
         }
-        $value = ($trim && !in_array($key, ['password','old','confirmation'], true)) ? trim((string)$value) : (string)$value;
+        $value = ($trim && !in_array($key, ['password','old'], true)) ? trim((string)$value) : (string)$value;
         if (($required && $value === '') || strlen($value) > $max) {
             throw new ApiError('请检查字段：'.$key);
         }
@@ -63,10 +63,10 @@ final class Api
         }
         return $region;
     }
-    private function confirmation(string $value): void
+    private function confirmation(): void
     {
-        if (!hash_equals($value, $this->text('confirmation'))) {
-            throw new ApiError('确认内容不一致');
+        if (!in_array($this->input['confirmed'] ?? null,[true,'true'],true)) {
+            throw new ApiError('请点击确认按钮后提交');
         }
     }
     private function record(string $action, string $resource, string $status = 'success'): void
@@ -251,8 +251,8 @@ final class Api
             case 'notify.list':return (new Notifications($this->store,$this->security))->listing()+['worker_path'=>dirname(__DIR__).'/bin/notify-worker.php'];
             case 'notify.channel.save':return (new Notifications($this->store,$this->security))->saveChannel($this->input);
             case 'notify.source.save':return (new Notifications($this->store,$this->security))->saveSource($this->input);
-            case 'notify.channel.delete':case 'notify.source.delete':$this->confirmation((string)$this->id());return (new Notifications($this->store,$this->security))->remove($action==='notify.channel.delete'?'channel':'source',$this->id());
-            case 'notify.source.rotate':$this->confirmation((string)$this->id());return (new Notifications($this->store,$this->security))->rotate($this->id());
+            case 'notify.channel.delete':case 'notify.source.delete':$this->confirmation();return (new Notifications($this->store,$this->security))->remove($action==='notify.channel.delete'?'channel':'source',$this->id());
+            case 'notify.source.rotate':$this->confirmation();return (new Notifications($this->store,$this->security))->rotate($this->id());
             case 'notify.verify':$this->limited('notify.verify',10,60);return (new Notifications($this->store,$this->security))->verify($this->id());
             case 'notify.test':$this->limited('notify.test',10,60);return (new Notifications($this->store,$this->security))->test($this->id());
             case 'notify.retry':$this->limited('notify.retry',10,60);return (new Notifications($this->store,$this->security))->retry($this->id());
@@ -326,7 +326,7 @@ final class Api
             case 'account.delete':$id = $this->id();
                 return $this->store->transaction(function (array &$s) use ($id) {
                     $row = Store::find($s, 'accounts', $id);
-                    $this->confirmation($row['name']);
+                    $this->confirmation();
                     foreach ($s['targets'] as $t) {
                         if ((int)$t['account_id'] === $id) {
                             throw new ApiError('账号被发布目标「'.$t['name'].'」使用，请先解除关联');
@@ -375,7 +375,7 @@ final class Api
                 $private = $this->text('signing_private',200);
                 $public = Configs::validateSigningKey($private,$this->text('signing_public',100));
                 if ($action === 'config.signing.check') return ['signing_public'=>$public];
-                $this->confirmation('导入签名密钥');
+                $this->confirmation();
                 return $this->store->transaction(function (array &$s) use ($private,$public) {
                     $directory = $this->store->directory().'/backups';
                     if (!is_dir($directory) && !mkdir($directory,0700,true)) throw new ApiError('无法创建密钥导入前备份');
@@ -404,7 +404,7 @@ final class Api
             case 'security.group.template':
                 $this->limited('security.group.template',10,60);
                 $group = $this->text('group',100);
-                $this->confirmation($group);
+                $this->confirmation();
                 $this->cloud->applySecurityTemplate($this->account(),$this->region(),$group,$this->text('template',60));
                 $this->record('security.group.template',$group);
                 return ['ok'=>true];
@@ -412,7 +412,7 @@ final class Api
             case 'security.rule.edit':
                 $this->limited('security.rule.edit',15,60);
                 $group = $this->text('group',100);
-                $this->confirmation($group);
+                $this->confirmation();
                 $rule = [];
                 foreach (['id','direction','cidr','protocol','policy','port','version','description','priority'] as $key) {
                     $rule[$key] = $this->text($key, $key==='description' ? 255 : 100, !in_array($key,['id','port','version','description','priority'],true));
@@ -433,12 +433,12 @@ final class Api
                 $image = $this->text('image',100);
                 if ($action==='instance.reinstall') {
                     $id = $this->text('instance',100);
-                    $this->confirmation($id);
+                    $this->confirmation();
                     $result = $this->cloud->reinstallInstance($account,$region,$id,$image,$password);
                     $this->record('instance.reinstall',$account['name'].'/'.$id);
                     return ['request_id'=>$result['RequestId'] ?? null];
                 }
-                if (!$quoting) $this->confirmation('确认创建');
+                if (!$quoting) $this->confirmation();
                 $options = ['image'=>$image,'password'=>$password];
                 foreach (['zone','type','name','subnet','group','vpc','token'] as $key) {
                     $options[$key] = $this->text($key, 100, $key!=='vpc' || $account['provider']==='tencent');
@@ -480,7 +480,7 @@ final class Api
                     });
                     return $quote+['token'=>$token];
                 }
-                $this->confirmation($id);
+                $this->confirmation();
                 $token=$this->text('quote_token',48);
                 $ticket=$this->store->transaction(function(array &$s) use ($token,$a,$region,$id,$months) {
                     $q=$s['renewal_quotes'][$token] ?? null;
@@ -496,14 +496,14 @@ final class Api
             case 'instance.renewal':
                 $this->limited('instance.renewal',10,60);
                 $id=$this->text('instance',100);
-                $this->confirmation($id);
+                $this->confirmation();
                 if (!is_bool($this->input['enabled'] ?? null)) throw new ApiError('自动续费状态无效');
                 $result=$this->cloud->setInstanceRenewal($this->account(),$this->region(),$id,$this->input['enabled']);
                 $this->record('instance.renewal',$id);
                 return $result;
             case 'instance.action':$a = $this->account();
                 $id = $this->text('instance', 100);
-                $this->confirmation($id);
+                $this->confirmation();
                 $operation = $this->text('operation', 20);
                 $result = $this->cloud->instanceAction($a, $this->region(), $id, $operation, $this->text('project', 100, false));
                 $this->record('instance.'.$operation, $a['name'].'/'.$id);
@@ -512,7 +512,7 @@ final class Api
             case 'objects':return $this->objects->list($this->account(), $this->region(), $this->text('bucket', 255), $this->text('prefix', 1024, false), $this->text('marker', 1024, false));
             case 'object.upload':$a = $this->account();
                 $key = $this->text('key', 1024, true, false);
-                $this->confirmation($key);
+                $this->confirmation();
                 $file = $this->file(20 * 1024 * 1024);
                 $bucket = $this->text('bucket', 255);
                 $this->objects->request($a, 'PUT', $this->region(), $bucket, $key, body:$file);
@@ -520,7 +520,7 @@ final class Api
                 return true;
             case 'object.delete':$a = $this->account();
                 $key = $this->text('key', 1024, true, false);
-                $this->confirmation($key);
+                $this->confirmation();
                 $bucket = $this->text('bucket', 255);
                 $this->objects->request($a, 'DELETE', $this->region(), $bucket, $key);
                 $this->record('object.delete', $bucket.'/'.$key);
@@ -556,7 +556,7 @@ final class Api
                     if (!$id) {
                         throw new ApiError('缺少记录 ID');
                     }
-                    $this->confirmation($id);
+                    $this->confirmation();
                 }
                 $result = $this->cloud->cloudflare($a, $action === 'cf.delete' ? 'DELETE' : ($id ? 'PATCH' : 'POST'), $path, $action === 'cf.delete' ? [] : $payload);
                 $this->record($action, $a['name'].'/'.$path);
@@ -579,7 +579,7 @@ final class Api
                 $this->provider($a, 'aliyun');
                 $id = $this->text('record', 100, false);
                 if ($action === 'dns.delete') {
-                    $this->confirmation($id);
+                    $this->confirmation();
                     $params = ['RecordId' => $id];
                     $operation = 'DeleteDomainRecord';
                 } else {
@@ -626,7 +626,7 @@ final class Api
             case 'target.delete':$id = $this->id();
                 return $this->store->transaction(function (array &$s) use ($id) {
                     $row = Store::find($s, 'targets', $id);
-                    $this->confirmation($row['name']);
+                    $this->confirmation();
                     foreach ($s['publications'] as $p) {
                         if ($p['target_id'] === $id && $p['status'] === 'publishing') {
                             throw new ApiError('发布进行中，不能删除');
@@ -665,7 +665,7 @@ final class Api
                 return $this->store->transaction(function (array &$s) use ($id) {
                     $template = Store::find($s,'templates',$id);
                     if (!empty($template['builtin'])) throw new ApiError('系统内置模板不能删除',409);
-                    $this->confirmation($template['name']);
+                    $this->confirmation();
                     $references=[];
                     foreach ($s['plans'] ?? [] as $plan) if ($plan['template_id'] === $id) $references[]='方案「'.$plan['name'].'」';
                     foreach ($s['versions'] as $version) if (($version['template_id'] ?? null) === $id) $references[]='修订 r'.($version['revision'] ?? $version['version']).'（ID '.$version['id'].'）';
@@ -934,7 +934,7 @@ final class Api
     }
     private function restore(): bool
     {
-        $this->confirmation('恢复备份');
+        $this->confirmation();
         $backup = json_decode($this->file(20 * 1024 * 1024), true, 512, JSON_THROW_ON_ERROR);
         if (($backup['format'] ?? '') !== 'cloud-desk-v2' || strlen(base64_decode($backup['key'] ?? '', true) ?: '') !== 32 || !is_array($backup['state'] ?? null)) {
             throw new ApiError('备份格式错误');
@@ -1005,7 +1005,7 @@ final class Api
     }
     private function importV1(): array
     {
-        $this->confirmation('导入旧版');
+        $this->confirmation();
         $key = $this->text('legacy_key', 500);
         $legacy = json_decode($this->file(20 * 1024 * 1024), true, 512, JSON_THROW_ON_ERROR);
         $result = (new Importer($this->security))->run($this->store, $legacy, $key);

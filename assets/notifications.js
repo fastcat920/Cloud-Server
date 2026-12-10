@@ -271,10 +271,10 @@ export function createNotifications({ api, render }) {
           ? "被来源引用的渠道不能删除。"
           : "删除来源后，此回调地址失效，未发送的消息会取消。",
         String(d.id),
-        async (confirmation) => {
+        async (confirmed) => {
           await api(`notify.${d.kind}.delete`, {
             id: Number(d.id),
-            confirmation,
+            confirmed,
           });
           await load();
         },
@@ -284,8 +284,8 @@ export function createNotifications({ api, render }) {
         "重置回调密钥",
         "原回调地址将立即失效。请在阿里云更新新的地址。",
         String(d.id),
-        async (confirmation) => {
-          await api("notify.source.rotate", { id: Number(d.id), confirmation });
+        async (confirmed) => {
+          await api("notify.source.rotate", { id: Number(d.id), confirmed });
           await load();
         },
       ),

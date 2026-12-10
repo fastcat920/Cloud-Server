@@ -50,7 +50,11 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   overview=call('overview')['data'];assert 'credentials' not in overview['accounts'][0]
   assert 'fake-secret' not in Path(directory,'state.php').read_text()
   target_id=call('target.save',{'account_id':account_id,'name':'Test target','region':'cn-hangzhou','bucket':'test-bucket','key':'config.json','enabled':True},csrf)['data']
-  call('account.delete',{'id':account_id,'confirmation':'Testing <script>'},csrf,422)
+  call('account.delete',{'id':account_id},csrf,422)
+  call('account.delete',{'id':account_id,'confirmed':False},csrf,422)
+  call('account.delete',{'id':account_id,'confirmed':'Testing <script>'},csrf,422)
+  call('account.delete',{'id':account_id,'confirmed':True},expected=419)
+  call('account.delete',{'id':account_id,'confirmed':True},csrf,422)
   call('config.save',{'id':1,'content':{'domains':['not a url']},'mode':'plain'},csrf,422)
   version=call('config.save',{'id':1,'content':{'domains':['https://unit.test'],'config_version':1},'mode':'plain','summary':'native'},csrf)['data']
   preview=call('config.preview',{'id':version},csrf)['data'];assert preview['checksum']==hashlib.sha256(preview['payload'].encode()).hexdigest()
@@ -65,8 +69,8 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   call('config.signing.check',{**keys,**other},csrf,422)
   assert call('config.signing.check',keys,csrf)['data']=={'signing_public':keys['signing_public']}
   assert json.loads(call('backup',{},csrf,binary=True))['state']['settings']==json.loads(before)['state']['settings']
-  call('config.signing.import',{**keys,'confirmation':'wrong'},csrf,422)
-  call('config.signing.import',{**keys,'confirmation':'导入签名密钥'},csrf)
+  call('config.signing.import',{**keys,'confirmed':False},csrf,422)
+  call('config.signing.import',{**keys,'confirmed':True},csrf)
   migrated=json.loads(call('backup',{},csrf,binary=True))
   assert migrated['state']['settings']['xor_key']==json.loads(before)['state']['settings']['xor_key']
   assert migrated['state']['settings']['signing_public']==keys['signing_public']
@@ -81,17 +85,17 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   backup=json.loads(call('backup',{},csrf,binary=True));assert backup['format']=='cloud-desk-v2'
   assert backup['state']['accounts'][0]['note']==note
   servers=call('instances&account_id='+str(account_id)+'&region=cn-hangzhou')['data'];assert servers['total']==1
-  call('instance.renew.submit',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','months':1,'quote_token':'missing','confirmation':'i-native-test'},csrf,422)
+  call('instance.renew.submit',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','months':1,'quote_token':'missing','confirmed':True},csrf,422)
   renewal={'account_id':account_id,'region':'cn-hangzhou','instance':'i-renew-test','months':1}
   quote=call('instance.renew.quote',renewal,csrf)['data']
   assert quote['amount']==20 and quote['currency']=='USD'
-  submit={**renewal,'quote_token':quote['token'],'confirmation':'i-renew-test'}
-  call('instance.renew.submit',{**submit,'confirmation':'wrong'},csrf,422)
+  submit={**renewal,'quote_token':quote['token'],'confirmed':True}
+  call('instance.renew.submit',{**submit,'confirmed':False},csrf,422)
   call('instance.renew.submit',{**submit,'months':3},csrf,422)
   assert call('instance.renew.submit',submit,csrf)['data']['request_id']=='renew-test-success'
   call('instance.renew.submit',submit,csrf,422)
-  call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'stop','confirmation':'wrong'},csrf,422)
-  call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'start','confirmation':'i-native-test'},csrf)
+  call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'stop','confirmed':False},csrf,422)
+  call('instance.action',{'account_id':account_id,'region':'cn-hangzhou','instance':'i-native-test','operation':'start','confirmed':True},csrf)
   call('plan.save',{'id':1,'name':'Legacy clients','clients':'1.x','template_id':1,'targets':[target_id]},csrf)
   result=call('config.publish',{'id':1,'targets':[target_id]},csrf)['data'];assert result[0]['status']=='success',result
   replacement=call('config.save',{'id':1,'content':{'domains':[],'unknown_legacy':True},'mode':'plain'},csrf)['data'];assert replacement!=1
@@ -119,11 +123,11 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   # Multipart restore verifies encrypted credentials are rewrapped, not copied under a wrong key.
   def multipart(action,fields,content):
    boundary='native-test-boundary';body=b''
-   for name,value in fields.items():body+=('--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"\r\n\r\n'+str(value)+'\r\n').encode()
+   for name,value in fields.items():body+=('--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"\r\n\r\n'+(json.dumps(value) if isinstance(value,bool) else str(value))+'\r\n').encode()
    body+=('--'+boundary+'\r\nContent-Disposition: form-data; name="file"; filename="backup.json"\r\nContent-Type: application/json\r\n\r\n').encode()+content+('\r\n--'+boundary+'--\r\n').encode()
    request=urllib.request.Request(base+action,data=body,headers={'Content-Type':'multipart/form-data; boundary='+boundary,'X-CSRF-Token':csrf})
    response=client.open(request);assert response.code==200;return json.loads(response.read())
-  multipart('restore',{'confirmation':'恢复备份'},json.dumps(backup).encode())
+  multipart('restore',{'confirmed':True},json.dumps(backup).encode())
   assert len(call('overview')['data']['accounts'])==1
   call('target.test',{'id':target_id},csrf)
   call('plan.save',{'id':1,'name':'Legacy clients','clients':'1.x','template_id':1,'targets':[target_id]},csrf)
@@ -147,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   assert call('config.diff',{'id':revised,'from':v2},csrf)['data'][0]['path']=='$.future_unknown.x'
   rollback=call('config.clone',{'id':v2},csrf)['data'];assert call('config.publish',{'id':rollback,'targets':[target2]},csrf)['data'][0]['status']=='success'
   all_versions=call('overview')['data']['versions'];assert next(v for v in all_versions if v['id']==1)['status']=='published'
-  new_backup=call('backup',{},csrf,binary=True);multipart('restore',{'confirmation':'恢复备份'},new_backup)
+  new_backup=call('backup',{},csrf,binary=True);multipart('restore',{'confirmed':True},new_backup)
   restored=call('overview')['data'];assert len(restored['plans'])==2 and len(restored['templates'])==2
   # Revision-local deletion and ordering survive storage and cloning without changing templates/history.
   before=call('overview')['data']
@@ -180,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   current=call('overview')['data']
   exported=json.loads(call('backup',{},csrf,binary=True))
   exported['state']['plans'][0]['template_id']=999999
-  try:multipart('restore',{'confirmation':'恢复备份'},json.dumps(exported).encode());raise AssertionError('Invalid backup accepted')
+  try:multipart('restore',{'confirmed':True},json.dumps(exported).encode());raise AssertionError('Invalid backup accepted')
   except urllib.error.HTTPError as error:assert error.code==422
   assert call('overview')['data']['versions']==current['versions']
   protected=list(Path(directory,'backups').glob('*.php'));assert protected
@@ -191,12 +195,12 @@ with tempfile.TemporaryDirectory(prefix='cloud-native-http-') as directory:
   latest=max((job for job in overview['publications'] if job['target_id']==target2),key=lambda job:job['id'])
   assert call('config.retry',{'id':latest['id']},csrf)['data'][0]['status']=='success'
   unused=call('template.save',{'name':'Unused delete test','schema':{'type':'object','properties':{}}},csrf)['data']
-  call('template.delete',{'id':unused,'confirmation':'wrong'},csrf,422)
-  call('template.delete',{'id':unused,'confirmation':'Unused delete test'},csrf)
+  call('template.delete',{'id':unused,'confirmed':False},csrf,422)
+  call('template.delete',{'id':unused,'confirmed':True},csrf)
   assert all(t['id']!=unused for t in call('overview')['data']['templates'])
   builtin=next(t for t in call('overview')['data']['templates'] if t.get('builtin'))
-  call('template.delete',{'id':builtin['id'],'confirmation':builtin['name']},csrf,409)
-  call('template.delete',{'id':template,'confirmation':'Client 2 structure'},csrf,409)
+  call('template.delete',{'id':builtin['id'],'confirmed':True},csrf,409)
+  call('template.delete',{'id':template,'confirmed':True},csrf,409)
   assert any(t['id']==template for t in call('overview')['data']['templates'])
   print('PASS: unused template deletion, confirmation, built-in and reference protection')
   print('PASS: stale edit conflict, invalid restore refusal and guarded pre-restore snapshots')
