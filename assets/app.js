@@ -2350,13 +2350,10 @@ Object.assign(actions, {
       p ? "编辑配置方案" : "创建配置方案",
       "不同客户端结构使用独立方案与对象路径。模板仅用于新草稿，不会修改已有修订。",
       field("name", "方案名称", p?.name || "", "text", "required") +
-        (!p && source
-          ? check(
-              "copy_source",
-              `以当前已保存修订 r${source.revision} 为基础（保留原结构）`,
-              false,
-            )
-          : "") +
+        (!p ? select("creation", "创建方式", [
+          {value:"template",label:"从结构模板创建"},
+          ...(source ? [{value:"copy",label:`复制当前已保存修订 r${source.revision}`}] : []),
+        ], "template") + `<p id="plan-source-help" class="help">使用所选模板的默认值创建第一份草稿。</p>` : "") +
         field(
           "clients",
           "适用客户端版本",
@@ -2364,14 +2361,14 @@ Object.assign(actions, {
           "text",
           'placeholder="例如 1.x / >=2.0"',
         ) +
-        select(
+        `<div id="plan-template-field">` + select(
           "template_id",
-          "新修订默认结构模板",
+          p ? "按模板新建草稿时使用的结构模板" : "结构模板",
           state.templates.map((t) => ({ value: t.id, label: t.name })),
           p?.template_id ||
             state.templates.find((t) => t.builtin === "fastcat-oss-v1")?.id ||
             source?.template_id,
-        ) +
+        ) + `</div>` +
         state.targets
           .map((t) =>
             check(
@@ -2386,18 +2383,37 @@ Object.assign(actions, {
           id: p?.id || 0,
           name: data.get("name"),
           clients: data.get("clients"),
-          template_id: Number(data.get("template_id")),
+          template_id: !p && data.get("creation") === "copy" ? source.template_id : Number(data.get("template_id")),
           targets: state.targets
             .filter((t) => data.has("target_" + t.id))
             .map((t) => t.id),
         });
-        configId =
-          !p && source && data.has("copy_source")
-            ? await api("config.clone", { id: source.id, plan_id: planId })
-            : 0;
+        if (!p) {
+          try {
+            if (data.get("creation") === "copy") configId = await api("config.clone", {id:source.id,plan_id:planId});
+            else {
+              const template = state.templates.find(t => t.id === Number(data.get("template_id")));
+              const content = structuredClone(template.schema.default || Object.fromEntries(Object.entries(template.schema.properties || {}).filter(([,v]) => Object.hasOwn(v,"default")).map(([k,v]) => [k,v.default])));
+              configId = await api("config.save", {plan_id:planId,template_id:template.id,content,mode:"plain",summary:"从结构模板创建"});
+            }
+          } catch (error) {
+            await refresh();
+            throw new Error("方案已创建，但首份草稿创建失败，请关闭窗口后在该方案中重试：" + error.message);
+          }
+        }
         await refresh();
       },
     );
+    if (!p) {
+      const form = document.querySelector("#modal-form");
+      form.elements.creation.addEventListener("change", () => {
+        const copy = form.elements.creation.value === "copy";
+        form.querySelector("#plan-template-field").hidden = copy;
+        form.querySelector("#plan-source-help").textContent = copy
+          ? "复制当前已保存修订的配置值、字段结构和显示名称。未保存修改不会复制；以后按模板新建时默认沿用原模板。"
+          : "使用所选模板的默认值创建第一份草稿。";
+      });
+    }
   },
   "template.delete": (d) => {
     const t = state.templates.find((t) => t.id === Number(d.id));
