@@ -1,3 +1,4 @@
+import { migrateConfig } from "./config-migrate.js";
 import { preferredZone, networkFields, attachServerNetwork } from "./server-network.js";
 import { createNotifications } from "./notifications.js";
 import { createCertificates } from "./certificates.js";
@@ -2346,13 +2347,14 @@ Object.assign(actions, {
   "plan.edit": (d) => {
     const p = state.plans.find((p) => p.id === Number(d.id)),
       source = currentVersion();
+    let migration = null;
     modal(
       p ? "编辑配置方案" : "创建配置方案",
       "不同客户端结构使用独立方案与对象路径。模板仅用于新草稿，不会修改已有修订。",
       field("name", "方案名称", p?.name || "", "text", "required") +
         (!p ? select("creation", "创建方式", [
           {value:"template",label:"从结构模板创建"},
-          ...(source ? [{value:"copy",label:`复制当前已保存修订 r${source.revision}`}] : []),
+          ...(source ? [{value:"copy",label:`复制当前已保存修订 r${source.revision}`},{value:"migrate",label:"迁移已有配置到新结构"}] : []),
         ], "template") + `<p id="plan-source-help" class="help">使用所选模板的默认值创建第一份草稿。</p>` : "") +
         field(
           "clients",
@@ -2368,7 +2370,7 @@ Object.assign(actions, {
           p?.template_id ||
             state.templates.find((t) => t.builtin === "fastcat-oss-v1")?.id ||
             source?.template_id,
-        ) + `</div>` +
+        ) + `</div>` + (!p ? `<div id="migration-options" hidden>${select("source_revision", "值来源（已保存修订）", state.versions.map(v=>({value:v.id,label:(state.plans.find(p=>p.id===v.plan_id)?.name || "方案") + ` · r${v.revision}`})), source?.id)}${check("keep_old", "保留旧版独有字段（目标结构禁止时仍移除）", true)}<p class="help">同路径同类型沿用旧值；数组保留顺序并逐项适配新结构，不按序号混合两个版本的值。字段改名需在下一步手动核对迁移。</p></div><div id="migration-preview"></div>` : "") +
         state.targets
           .map((t) =>
             check(
@@ -2378,19 +2380,35 @@ Object.assign(actions, {
             ),
           )
           .join(""),
-      async (data) => {
+      async (data, form) => {
+        if (!p && data.get("creation") === "migrate" && !migration) {
+          const original=state.versions.find(v=>v.id===Number(data.get("source_revision")));
+          const template=state.templates.find(t=>t.id===Number(data.get("template_id")));
+          migration=migrateConfig(original.content,template.schema,data.has("keep_old"));
+          form.querySelector("#migration-preview").innerHTML=panel("迁移结果：请核对冲突、新增与移除字段",table(["字段路径","处理"],migration.changes.map(c=>[e(c.path),e(c.kind)]))+field("migration_content","迁移后的配置（可修正类型冲突、改名或移动字段）",JSON.stringify(migration.content,null,2),"textarea",'class="code" required'));
+          form.querySelector('[type="submit"]').textContent="确认迁移并创建草稿";
+          for(const name of ["creation","template_id","source_revision","keep_old"]) form.elements[name].disabled=true;
+          migration.template=template.id; migration.mode=original.mode;
+          return false;
+        }
+        if (migration) {
+          const content=JSON.parse(data.get("migration_content"));
+          if (!content || Array.isArray(content) || typeof content!=="object") throw new Error("迁移结果必须为 JSON 对象");
+          migration.content=content;
+        }
         planId = await api("plan.save", {
           id: p?.id || 0,
           name: data.get("name"),
           clients: data.get("clients"),
-          template_id: !p && data.get("creation") === "copy" ? source.template_id : Number(data.get("template_id")),
+          template_id: migration?.template || (!p && data.get("creation") === "copy" ? source.template_id : Number(data.get("template_id"))),
           targets: state.targets
             .filter((t) => data.has("target_" + t.id))
             .map((t) => t.id),
         });
         if (!p) {
           try {
-            if (data.get("creation") === "copy") configId = await api("config.clone", {id:source.id,plan_id:planId});
+            if (migration) configId = await api("config.save",{plan_id:planId,template_id:migration.template,content:migration.content,mode:migration.mode,summary:"迁移旧值到新结构"});
+            else if (data.get("creation") === "copy") configId = await api("config.clone", {id:source.id,plan_id:planId});
             else {
               const template = state.templates.find(t => t.id === Number(data.get("template_id")));
               const content = structuredClone(template.schema.default || Object.fromEntries(Object.entries(template.schema.properties || {}).filter(([,v]) => Object.hasOwn(v,"default")).map(([k,v]) => [k,v.default])));
@@ -2408,6 +2426,7 @@ Object.assign(actions, {
       const form = document.querySelector("#modal-form");
       form.elements.creation.addEventListener("change", () => {
         const copy = form.elements.creation.value === "copy";
+        form.querySelector("#migration-options").hidden = form.elements.creation.value !== "migrate";
         form.querySelector("#plan-template-field").hidden = copy;
         form.querySelector("#plan-source-help").textContent = copy
           ? "复制当前已保存修订的配置值、字段结构和显示名称。未保存修改不会复制；以后按模板新建时默认沿用原模板。"
