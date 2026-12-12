@@ -2044,11 +2044,23 @@ const actions = {
   "target.buckets": async () => {
     const form = document.querySelector("#modal-form"),
       data = Object.fromEntries(new FormData(form));
-    const result = await api("buckets", {
-      account_id: data.account_id,
-      region: data.region,
-    });
     const box = dialog.querySelector("#target-buckets");
+    box.textContent = "正在读取账号下的 Bucket…";
+    const items = [];
+    let marker = "";
+    const seen = new Set();
+    try {
+      do {
+        if (seen.has(marker) || seen.size >= 100) throw new Error("Bucket 分页异常，请到对象存储中查询");
+        seen.add(marker);
+        const page = await api("buckets", {account_id:data.account_id,region:data.region,marker});
+        if (!form.isConnected || form.elements.account_id.value !== data.account_id || form.elements.region.value !== data.region) return;
+        items.push(...page.items);
+        marker = page.next || "";
+      } while (marker);
+    } catch (error) {box.textContent = "读取失败：" + error.message; return;}
+    const result = {items};
+    if (!items.length) {box.textContent = "当前账号可访问范围内没有 Bucket。UCloud 默认查询默认项目，请检查账号权限与项目。"; return;}
     box.innerHTML = select("picked_bucket", "选择已有 Bucket", [
       { value: "", label: "请选择" },
       ...result.items.map((r) => ({

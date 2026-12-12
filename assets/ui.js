@@ -78,7 +78,19 @@ export function toast(text, error = false) {
   const node = document.createElement("div");
   node.className = "toast" + (error ? " error" : "");
   node.textContent = text;
-  document.querySelector("#toasts").append(node);
+  const dialog = document.querySelector("dialog[open]");
+  let container = document.querySelector("#toasts");
+  if (dialog) {
+    container = dialog.querySelector(".dialog-toasts");
+    if (!container) {
+      container = document.createElement("div");
+      container.className = "dialog-toasts";
+      container.setAttribute("role", "status");
+      container.setAttribute("aria-live", "polite");
+      dialog.append(container);
+    }
+  }
+  container.append(node);
   setTimeout(() => node.remove(), 5000);
 }
 export function errorDetails(details) {

@@ -127,6 +127,18 @@ final class Objects
     }
     public function buckets(array $account, string $region, string $marker = ''): array
     {
+        if ($account['provider']==='ucloud') {
+            if ($marker!=='' && !ctype_digit($marker)) throw new \RuntimeException('Bucket 分页标记无效');
+            $offset=(int)$marker;
+            $data=$this->cloud->rpc($account,'DescribeBucket',['Offset'=>$offset,'Limit'=>100]);
+            if (!isset($data['DataSet']) || !is_array($data['DataSet'])) throw new \RuntimeException('云端未返回有效的 Bucket 列表');
+            $rows=[];
+            foreach ($data['DataSet'] as $row) {
+                if (empty($row['BucketName']) || empty($row['Region'])) throw new \RuntimeException('云端未返回 Bucket 名称或实际地域');
+                $rows[]=['name'=>$row['BucketName'],'region'=>$row['Region'],'created'=>isset($row['CreateTime']) ? gmdate('c',(int)$row['CreateTime']) : ''];
+            }
+            return ['items'=>$rows,'next'=>count($rows)===100 ? (string)($offset+100) : ''];
+        }
         $xml = $this->xml($this->request($account, 'GET', $region, query:$account['provider'] === 'aliyun' ? ['marker' => $marker,'max-keys' => 100] : [])['body']);
         $rows = [];
         foreach ($xml->Buckets->Bucket ?? [] as $r) {
