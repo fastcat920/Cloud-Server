@@ -11,5 +11,12 @@ try {
  };
  $r=$o->buckets($a,'cn-hangzhou');
  if(array_column($r['items'],'region')!==['cn-chengdu','cn-bj'])throw new RuntimeException('Actual regions lost');
+ Http::$transport=function($method,$url) {
+  if(str_contains($url,'api.ucloud'))return ['status'=>200,'body'=>json_encode(['RetCode'=>171,'Message'=>'Signature VerifyAC Error'])];
+  if(!str_contains($url,'s3-cn-bj.ufileos.com'))throw new RuntimeException('Wrong S3 region');
+  return ['status'=>200,'body'=>'<ListAllMyBucketsResult><Buckets><Bucket><Name>s3-test</Name></Bucket></Buckets></ListAllMyBucketsResult>'];
+ };
+ $fallback=$o->buckets($a,'cn-bj');
+ if($fallback['items'][0]['name']!=='s3-test' || empty($fallback['warning']))throw new RuntimeException('S3 fallback must remain usable with explicit incomplete-scope warning');
  echo "PASS: UCloud discovery ignores default region and preserves actual bucket regions\n";
 }finally{Http::$transport=null;foreach(glob($d.'/*')?:[] as $f)if(is_file($f))unlink($f);rmdir($d);}

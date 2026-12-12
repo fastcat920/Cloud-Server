@@ -933,6 +933,7 @@ async function queryResources({ reuseGtmPage = false, refreshGtmPage = false } =
         });
         if (c.serial !== serial) return;
         c.buckets = result.items;
+        if (result.warning) toast(result.warning, true);
         c.bucketNext = result.next;
         c.items = [];
       } else {
@@ -1113,7 +1114,7 @@ function editTarget(id) {
       accountOptions((a) => a.provider !== "cloudflare"),
       t?.account_id || "",
       "required",
-    )}${field("region", "存储地域", t?.region || "cn-hangzhou", "text", "required")}${field("bucket", "Bucket", t?.bucket || "", "text", "required")}</div><div class="toolbar" style="margin-bottom:18px">${button("读取已有 Bucket", "target.buckets", {}, "", "folder")}<div id="target-buckets"></div></div>${field("key", "发布对象路径", t?.key || "config.json", "text", "required")}${field("url", "公开访问地址 / CDN（留空自动生成）", t?.url || "", "url")}${check("public_read", "发布时将配置对象设为公开可读", t?.public_read ?? false)}${check("enabled", "启用此目标", t?.enabled ?? true)}`,
+    )}${field("region", "存储地域", (t?.region || (account(t?.account_id || accountOptions((a) => a.provider !== "cloudflare")[0]?.value)?.provider === "ucloud" ? "cn-bj" : "cn-hangzhou")), "text", "required")}${field("bucket", "Bucket", t?.bucket || "", "text", "required")}</div><div class="toolbar" style="margin-bottom:18px">${button("读取已有 Bucket", "target.buckets", {}, "", "folder")}<div id="target-buckets"></div></div>${field("key", "发布对象路径", t?.key || "config.json", "text", "required")}${field("url", "公开访问地址 / CDN（留空自动生成）", t?.url || "", "url")}${check("public_read", "发布时将配置对象设为公开可读", t?.public_read ?? false)}${check("enabled", "启用此目标", t?.enabled ?? true)}`,
     async (data) => {
       await api("target.save", {
         ...Object.fromEntries(data),
@@ -2047,6 +2048,7 @@ const actions = {
     const box = dialog.querySelector("#target-buckets");
     box.textContent = "正在读取账号下的 Bucket…";
     const items = [];
+    let warning = "";
     let marker = "";
     const seen = new Set();
     try {
@@ -2055,13 +2057,14 @@ const actions = {
         seen.add(marker);
         const page = await api("buckets", {account_id:data.account_id,region:data.region,marker});
         if (!form.isConnected || form.elements.account_id.value !== data.account_id || form.elements.region.value !== data.region) return;
+        warning = page.warning || warning;
         items.push(...page.items);
         marker = page.next || "";
       } while (marker);
     } catch (error) {box.textContent = "读取失败：" + error.message; return;}
     const result = {items};
-    if (!items.length) {box.textContent = "当前账号可访问范围内没有 Bucket。UCloud 默认查询默认项目，请检查账号权限与项目。"; return;}
-    box.innerHTML = select("picked_bucket", "选择已有 Bucket", [
+    if (!items.length) {box.textContent = (warning ? warning + "；" : "") + "当前账号可访问范围内没有 Bucket。UCloud 默认查询默认项目，请检查账号权限与项目。"; return;}
+    box.innerHTML = (warning ? `<p class="help">${e(warning)}</p>` : "") + select("picked_bucket", "选择已有 Bucket", [
       { value: "", label: "请选择" },
       ...result.items.map((r) => ({
         value: r.name,
@@ -2609,6 +2612,12 @@ document.addEventListener("click", async (event) => {
   }
 });
 document.addEventListener("change", async (event) => {
+  if (event.target.name === "account_id" && event.target.form?.querySelector("#target-buckets")) {
+    const form=event.target.form;
+    form.elements.region.value=account(event.target.value)?.provider === "ucloud" ? "cn-bj" : defaults[account(event.target.value)?.provider] || "cn-hangzhou";
+    form.elements.bucket.value="";
+    form.querySelector("#target-buckets").textContent="";
+  }
   if (event.target.id === "plan-picker") {
     if (dirtyConfig() && !window.confirm("当前配置尚未保存，确定切换方案？")) {
       event.target.value = String(planId);

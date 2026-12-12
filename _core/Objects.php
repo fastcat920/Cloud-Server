@@ -130,7 +130,14 @@ final class Objects
         if ($account['provider']==='ucloud') {
             if ($marker!=='' && !ctype_digit($marker)) throw new \RuntimeException('Bucket 分页标记无效');
             $offset=(int)$marker;
-            $data=$this->cloud->rpc($account,'DescribeBucket',['Offset'=>$offset,'Limit'=>100]);
+            try { $data=$this->cloud->rpc($account,'DescribeBucket',['Offset'=>$offset,'Limit'=>100]); }
+            catch (\RuntimeException $error) {
+                if ($offset!==0) throw new \RuntimeException('跨地域 Bucket 查询未完成：'.$error->getMessage());
+                $xml=$this->xml($this->request($account,'GET',$region)['body']);
+                $rows=[];
+                foreach ($xml->Buckets->Bucket ?? [] as $r) $rows[]=['name'=>(string)$r->Name,'region'=>(string)($r->Location ?? $r->Region ?? $region),'created'=>(string)$r->CreationDate];
+                return ['items'=>$rows,'next'=>'','warning'=>'跨地域管理接口不可用，已使用 S3 接口查询（'.$region.'）。该结果不保证覆盖所有地域；如有遗漏请更换实际地域查询。管理接口错误：'.$error->getMessage()];
+            }
             if (!isset($data['DataSet']) || !is_array($data['DataSet'])) throw new \RuntimeException('云端未返回有效的 Bucket 列表');
             $rows=[];
             foreach ($data['DataSet'] as $row) {
