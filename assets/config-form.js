@@ -110,7 +110,7 @@ export function configFields(content, schema = {}, path = [], orders = {}) {
       const heading = `<span class="config-heading">${e(label)} <small>${e(key)}</small></span>`;
       const actions = `<span class="config-actions">${controls}${drag}</span>`;
       if (type === "object" || type === "array")
-        return `<details class="config-group ${levelClass}" data-tree-path="${e(encoded)}" open><summary><span class="config-heading">${e(label)} <small>${e(key)} · ${type === "array" ? value.length + " 项" : "参数组"}</small></span>${actions}</summary><div class="config-children">${configFields(value, spec, p, orders)}<div class="toolbar">${button(type === "array" ? "添加一项" : "添加参数", "tree.add", { path: encoded }, "text", "plus")}</div></div></details>`;
+        return `<details class="config-group ${levelClass}" data-tree-path="${e(encoded)}" open><summary><span class="config-heading">${e(label)} <small>${e(key)} · ${type === "array" ? value.length + " 项" : "参数组 · " + Object.keys(value).length + " 项"}</small></span>${actions}</summary><div class="config-children">${configFields(value, spec, p, orders)}<div class="toolbar">${button(type === "array" ? "添加一项" : "添加参数", "tree.add", { path: encoded }, "text", "plus")}</div></div></details>`;
       let control = spec.enum
         ? select(
             name,

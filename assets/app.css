@@ -2266,3 +2266,23 @@ body:has(.record-drawer[open]) {
 .server-network .toolbar {flex-wrap:wrap}
 
 .server-network [hidden] {display:none !important}
+
+/* Keep revision actions reachable while editing long recursive forms. */
+.config-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  margin-top: 24px;
+  padding: 14px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #dce5e8);
+  border-radius: 12px;
+  box-shadow: 0 -4px 16px #17333b12;
+}
+.config-dirty {font-size: 13px; color: var(--muted, #657d87);}
+.config-fold-tools {grid-column: 1 / -1;}
+@media(max-width: 700px) {
+  .config-save-bar {bottom: env(safe-area-inset-bottom, 0px); gap: 8px;}
+  .config-save-bar .button {flex: 1 1 auto;}
+  .config-dirty {width:100%;}
+}

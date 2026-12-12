@@ -324,7 +324,17 @@ function shell(content) {
       "",
     )}</nav><div class="sidebar-footer"><span class="status-dot"></span>独立运行 · v${e(boot.version)}<div style="margin-top:8px">数据保存在本机</div></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">工作空间<span>/ ${e(pages[route][0])}</span></div><div class="top-actions"><a class="button text" href="https://github.com/fastcat920/Cloud-Server" target="_blank" rel="noreferrer">GitHub ${icon("arrow")}</a><div class="user"><div class="avatar">${e((boot.email || "A")[0].toUpperCase())}</div><span>${e(boot.email)}</span></div>${button("退出", "logout", {}, "icon-only", "logout")}</div></header><div class="content">${content}</div></main></div>`;
 }
+const configExpansion = new Map();
+function rememberConfigExpansion() {
+  const form = document.querySelector("#config-form");
+  if (!form) return null;
+  const id = form.elements.id.value;
+  const groups = new Map([...form.querySelectorAll("details[data-tree-path]")].map(node => [node.dataset.treePath,node.open]));
+  configExpansion.set(id, groups);
+  return {id, y:window.scrollY};
+}
 function render() {
+  const position = rememberConfigExpansion();
   if (!boot.authenticated) return auth();
   route = location.hash.replace(/^#\//, "").split("?")[0] || "overview";
   if (!pages[route]) route = "overview";
@@ -343,6 +353,15 @@ function render() {
     certificates: certificates.view,
   };
   shell(views[route]());
+  const form = document.querySelector("#config-form");
+  if (form) {
+    const id = form.elements.id.value, groups = configExpansion.get(id);
+    form.querySelectorAll("details[data-tree-path]").forEach(node => {
+      const path = node.dataset.treePath;
+      node.open = groups?.has(path) ? groups.get(path) : JSON.parse(path).length === 1;
+    });
+    if (position?.id === id) requestAnimationFrame(() => window.scrollTo({top:position.y,behavior:"instant"}));
+  }
   if (route === "gtm") gtm.mount();
 }
 function stat(label, value, note, name) {
@@ -762,6 +781,7 @@ function configsView() {
 function schemaFields(r) {
   return (
     `<p class="help">拖动 ↕ 或使用上移、下移调整同组顺序。字段顺序同步到完整 JSON 和发布文件；数组排序会改变客户端读取顺序。彻底删除及排序需保存修订后生效。</p>` +
+    `<div class="toolbar config-fold-tools">${button("全部展开", "tree.expand", {open:"true"})}${button("全部折叠", "tree.expand", {open:"false"})}</div>` +
     configFields(r.content, r.schema, [], r.field_order || {}) +
     button("添加参数", "tree.add", { path: "[]" }, "text", "plus")
   );
@@ -774,7 +794,7 @@ function editorView(r) {
       "输出格式",
       Object.entries(modes).map(([value, label]) => ({ value, label })),
       r.mode,
-    )}${field("summary", "本次修改说明", r.summary || "")}${editorMode === "json" ? field("content", "完整配置 JSON", JSON.stringify(orderedContent(r.content, r.field_order || {}), null, 2), "textarea", 'class="code" required') : `<div class="form-grid">${schemaFields(r)}</div>`}<div class="toolbar" style="margin-top:24px"><button class="button primary" type="submit">保存修订</button>${button("保存并推送", "config.savepush", {}, "primary", "arrow")}${button("重新推送此修订", "config.publish", { id: r.id })}${button("基于此修订回滚推送", "config.rollback", { id: r.id }, "danger")}${r.status === "draft" ? button("删除草稿", "config.delete", { id: r.id }, "danger") : ""}</div></form>`,
+    )}${field("summary", "本次修改说明", r.summary || "")}${editorMode === "json" ? field("content", "完整配置 JSON", JSON.stringify(orderedContent(r.content, r.field_order || {}), null, 2), "textarea", 'class="code" required') : `<div class="form-grid">${schemaFields(r)}</div>`}<div class="toolbar config-save-bar"><span class="config-dirty" role="status">${r._uiDirty ? "有未保存修改" : "当前修订已保存"}</span><button class="button primary" type="submit">保存修订</button>${button("保存并推送", "config.savepush", {}, "primary", "arrow")}${button("重新推送此修订", "config.publish", { id: r.id })}${button("基于此修订回滚推送", "config.rollback", { id: r.id }, "danger")}${r.status === "draft" ? button("删除草稿", "config.delete", { id: r.id }, "danger") : ""}</div></form>`,
   );
 }
 function templatesView() {
@@ -2168,6 +2188,7 @@ function captureTree() {
   r._savedOrder ??= structuredClone(r.field_order || {});
   r._savedMode ??= r.mode;
   r._savedSummary ??= r.summary || "";
+  r._uiDirty = true;
   r.content = content;
   r.mode = form.elements.mode.value;
   r.summary = form.elements.summary.value;
@@ -2175,6 +2196,10 @@ function captureTree() {
 }
 Object.assign(actions, gtm.actions, notifications.actions, certificates.actions);
 Object.assign(actions, {
+  "tree.expand": d => {
+    document.querySelectorAll("#config-form details[data-tree-path]").forEach(node => {node.open = d.open === "true";});
+    rememberConfigExpansion();
+  },
   "tree.remove": (d) => {
     const path = JSON.parse(d.path);
     if (
@@ -2221,6 +2246,7 @@ Object.assign(actions, {
     modal(
       "添加参数",
       "填写参数值后添加；参数组和列表创建后可继续逐项填写。",
+      (Array.isArray(parent) ? "" : field("title", "显示名称（可选，如：显示数量）", known?.title || "", "text", "maxlength=100")) +
       (Array.isArray(parent)
         ? ""
         : known
@@ -2253,7 +2279,6 @@ Object.assign(actions, {
               })),
               "string",
             )) +
-        (Array.isArray(parent) ? "" : field("title", "显示名称（可选，如：显示数量）", known?.title || "", "text", "maxlength=100")) +
         `<div id="parameter-value">${parameterInput(getSpec())}</div>`,
       async (data) => {
         const key = Array.isArray(parent)
@@ -2785,4 +2810,12 @@ document.addEventListener("input", event => {
   });
   const empty=document.querySelector("#account-search-empty");
   if (empty) empty.hidden=visible>0;
+});
+
+document.addEventListener("input", event => {
+  if (!event.target.closest("#config-form")) return;
+  const revision = currentVersion();
+  if (revision) revision._uiDirty = true;
+  const indicator = document.querySelector(".config-dirty");
+  if (indicator) indicator.textContent = "有未保存修改";
 });
