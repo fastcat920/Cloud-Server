@@ -2267,12 +2267,9 @@ body:has(.record-drawer[open]) {
 
 .server-network [hidden] {display:none !important}
 
-/* Keep revision actions reachable while editing long recursive forms. */
+/* Revision actions stay at the beginning of the editor card. */
 .config-save-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 8;
-  margin-top: 24px;
+  margin-bottom: 24px;
   padding: 14px;
   background: var(--surface, #fff);
   border: 1px solid var(--line, #dce5e8);
@@ -2282,7 +2279,23 @@ body:has(.record-drawer[open]) {
 .config-dirty {font-size: 13px; color: var(--muted, #657d87);}
 .config-fold-tools {grid-column: 1 / -1;}
 @media(max-width: 700px) {
-  .config-save-bar {bottom: env(safe-area-inset-bottom, 0px); gap: 8px;}
+  .config-save-bar {gap: 8px;}
   .config-save-bar .button {flex: 1 1 auto;}
   .config-dirty {width:100%;}
 }
+
+.back-to-top {
+  position:fixed;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  width:48px;
+  height:48px;
+  border:1px solid var(--line, #dce5e8);
+  border-radius:50%;
+  background:var(--accent, #128078);
+  color:#fff;
+  font-size:26px;
+  box-shadow:0 4px 16px #17333b24;
+  z-index:30;
+}
+.back-to-top[hidden] {display:none;}

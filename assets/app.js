@@ -322,8 +322,14 @@ function shell(content) {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-footer"><span class="status-dot"></span>独立运行 · v${e(boot.version)}<div style="margin-top:8px">数据保存在本机</div></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">工作空间<span>/ ${e(pages[route][0])}</span></div><div class="top-actions"><a class="button text" href="https://github.com/fastcat920/Cloud-Server" target="_blank" rel="noreferrer">GitHub ${icon("arrow")}</a><div class="user"><div class="avatar">${e((boot.email || "A")[0].toUpperCase())}</div><span>${e(boot.email)}</span></div>${button("退出", "logout", {}, "icon-only", "logout")}</div></header><div class="content">${content}</div></main></div>`;
+    )}</nav><div class="sidebar-footer"><span class="status-dot"></span>独立运行 · v${e(boot.version)}<div style="margin-top:8px">数据保存在本机</div></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">工作空间<span>/ ${e(pages[route][0])}</span></div><div class="top-actions"><a class="button text" href="https://github.com/fastcat920/Cloud-Server" target="_blank" rel="noreferrer">GitHub ${icon("arrow")}</a><div class="user"><div class="avatar">${e((boot.email || "A")[0].toUpperCase())}</div><span>${e(boot.email)}</span></div>${button("退出", "logout", {}, "icon-only", "logout")}</div></header><div class="content">${content}</div></main></div><button type="button" class="back-to-top" data-action="page.top" aria-label="回到顶部" title="回到顶部" hidden>↑</button>`;
+  updateBackToTop();
 }
+function updateBackToTop() {
+  const button = document.querySelector(".back-to-top");
+  if (button) button.hidden = window.scrollY < 160;
+}
+window.addEventListener("scroll", updateBackToTop, {passive:true});
 const configExpansion = new Map();
 function rememberConfigExpansion() {
   const form = document.querySelector("#config-form");
@@ -789,12 +795,12 @@ function schemaFields(r) {
 function editorView(r) {
   return panel(
     `基于修订 r${r.revision} 编辑`,
-    `<form id="config-form" class="panel-body"><input type="hidden" name="id" value="${r.id}"><div class="toolbar" style="justify-content:space-between;margin-bottom:22px">${badge("结构快照 #" + r.template_id)}${button("本次变更", "config.localdiff", {}, "text")}${button("升级配置结构", "schema.upgrade", {}, "text")}${button(editorMode === "json" ? "结构表单" : "完整 JSON", "config.mode", {}, "text", "code")}</div>${select(
+    `<form id="config-form" class="panel-body"><input type="hidden" name="id" value="${r.id}"><div class="toolbar config-save-bar"><span class="config-dirty" role="status">${r._uiDirty ? "有未保存修改" : "当前修订已保存"}</span><button class="button primary" type="submit">保存修订</button>${button("保存并推送", "config.savepush", {}, "primary", "arrow")}${button("重新推送此修订", "config.publish", { id: r.id })}${button("基于此修订回滚推送", "config.rollback", { id: r.id }, "danger")}${r.status === "draft" ? button("删除草稿", "config.delete", { id: r.id }, "danger") : ""}</div><div class="toolbar" style="justify-content:space-between;margin-bottom:22px">${badge("结构快照 #" + r.template_id)}${button("本次变更", "config.localdiff", {}, "text")}${button("升级配置结构", "schema.upgrade", {}, "text")}${button(editorMode === "json" ? "结构表单" : "完整 JSON", "config.mode", {}, "text", "code")}</div>${select(
       "mode",
       "输出格式",
       Object.entries(modes).map(([value, label]) => ({ value, label })),
       r.mode,
-    )}${field("summary", "本次修改说明", r.summary || "")}${editorMode === "json" ? field("content", "完整配置 JSON", JSON.stringify(orderedContent(r.content, r.field_order || {}), null, 2), "textarea", 'class="code" required') : `<div class="form-grid">${schemaFields(r)}</div>`}<div class="toolbar config-save-bar"><span class="config-dirty" role="status">${r._uiDirty ? "有未保存修改" : "当前修订已保存"}</span><button class="button primary" type="submit">保存修订</button>${button("保存并推送", "config.savepush", {}, "primary", "arrow")}${button("重新推送此修订", "config.publish", { id: r.id })}${button("基于此修订回滚推送", "config.rollback", { id: r.id }, "danger")}${r.status === "draft" ? button("删除草稿", "config.delete", { id: r.id }, "danger") : ""}</div></form>`,
+    )}${field("summary", "本次修改说明", r.summary || "")}${editorMode === "json" ? field("content", "完整配置 JSON", JSON.stringify(orderedContent(r.content, r.field_order || {}), null, 2), "textarea", 'class="code" required') : `<div class="form-grid">${schemaFields(r)}</div>`}</form>`,
   );
 }
 function templatesView() {
@@ -2196,6 +2202,7 @@ function captureTree() {
 }
 Object.assign(actions, gtm.actions, notifications.actions, certificates.actions);
 Object.assign(actions, {
+  "page.top": () => window.scrollTo({top:0,behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"}),
   "tree.expand": d => {
     document.querySelectorAll("#config-form details[data-tree-path]").forEach(node => {node.open = d.open === "true";});
     rememberConfigExpansion();
