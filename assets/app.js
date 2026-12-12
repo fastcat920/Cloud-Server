@@ -4,6 +4,7 @@ import { createCertificates } from "./certificates.js";
 import { dnsPrefix, dnsFullName } from "./dns.js";
 import { createGtm } from "./gtm.js";
 import {
+  setParameterTitle,
   deleteParameter,
   moveParameter,
   atPath,
@@ -2187,6 +2188,17 @@ Object.assign(actions, {
     deleteParameter(captureTree(), path);
     render();
   },
+  "tree.title": (d) => {
+    const r = captureTree(), path = JSON.parse(d.path);
+    let spec = r.schema || {}, value = r.content;
+    for (const key of path) {
+      spec = (Array.isArray(value) ? spec.items : spec.properties?.[key]) || {};
+      value = value[key];
+    }
+    modal("修改显示名称", `参数名称：${path.at(-1)}。仅改变面板显示，保存修订后生效。`,
+      field("title", "显示名称（可选）", spec.title || "", "text", "maxlength=100"),
+      async data => {setParameterTitle(r, path, data.get("title")); render();});
+  },
   "tree.move": (d) => {
     moveParameter(captureTree(), JSON.parse(d.path), Number(d.index));
     render();
@@ -2241,6 +2253,7 @@ Object.assign(actions, {
               })),
               "string",
             )) +
+        (Array.isArray(parent) ? "" : field("title", "显示名称（可选，如：显示数量）", known?.title || "", "text", "maxlength=100")) +
         `<div id="parameter-value">${parameterInput(getSpec())}</div>`,
       async (data) => {
         const key = Array.isArray(parent)
@@ -2261,6 +2274,7 @@ Object.assign(actions, {
           writable: true,
           configurable: true,
         });
+        if (!Array.isArray(parent)) setParameterTitle(r, [...path, key], data.get("title"));
         render();
       },
     );

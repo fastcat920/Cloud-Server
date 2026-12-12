@@ -133,3 +133,22 @@ export function orderedContent(value, orders = {}, path = []) {
     });
   return result;
 }
+
+// Display metadata belongs to the revision schema, never to the published payload.
+export function setParameterTitle(revision, path, title) {
+  let value = revision.content;
+  let schema = revision.schema ??= {type:"object"};
+  for (const key of path) {
+    if (Array.isArray(value)) {
+      schema = schema.items ??= {};
+    } else {
+      const properties = schema.properties ??= {};
+      if (!Object.hasOwn(properties, key)) Object.defineProperty(properties, key, {value:{},enumerable:true,writable:true,configurable:true});
+      schema = properties[key];
+    }
+    value = value[key];
+  }
+  title = String(title || "").trim();
+  if (title) schema.title = title;
+  else delete schema.title;
+}

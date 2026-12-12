@@ -105,7 +105,7 @@ export function configFields(content, schema = {}, path = [], orders = {}) {
           "text",
         );
       const controls =
-        sorting + button("删除", "tree.remove", { path: encoded }, "text danger");
+        sorting + (array ? "" : button("显示名称", "tree.title", {path:encoded}, "text")) + button("删除", "tree.remove", { path: encoded }, "text danger");
       const drag = `<span draggable="true" class="config-drag" data-drag-path="${e(encoded)}" title="拖动调整同组顺序" aria-label="拖动调整顺序">↕</span>`;
       const heading = `<span class="config-heading">${e(label)} <small>${e(key)}</small></span>`;
       const actions = `<span class="config-actions">${controls}${drag}</span>`;

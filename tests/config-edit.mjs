@@ -97,3 +97,16 @@ assert.deepEqual(JSON.parse(JSON.stringify(legacyOrder.field_order))["[]"], [
   "a",
 ]);
 assert.deepEqual(Object.keys(orderedContent({ z: 1, a: 2 })), ["z", "a"]);
+
+const {setParameterTitle} = await import('../assets/config-edit.js');
+const revision={content:{latency:{display_number:true}},schema:{type:'object',properties:{}}};
+const payload=JSON.stringify(revision.content);
+setParameterTitle(revision,['latency','display_number'],'显示数量');
+assert.equal(revision.schema.properties.latency.properties.display_number.title,'显示数量');
+assert.equal(JSON.stringify(revision.content),payload);
+const copy=structuredClone(revision);
+setParameterTitle(copy,['latency','display_number'],'新名称');
+assert.equal(revision.schema.properties.latency.properties.display_number.title,'显示数量');
+setParameterTitle(copy,['latency','display_number'],'');
+assert.equal(copy.schema.properties.latency.properties.display_number.title,undefined);
+console.log('PASS: nested display titles, payload preservation, revision isolation and clearing');
