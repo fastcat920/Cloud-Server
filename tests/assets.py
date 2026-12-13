@@ -1,5 +1,5 @@
 """Check that updates invalidate the entry point and every imported module."""
-import os, socket, subprocess, time, urllib.request
+import os, re, socket, subprocess, time, urllib.request
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 with socket.socket() as sock:
@@ -20,6 +20,20 @@ try:
     assert response.headers['Cache-Control'] == 'no-store'
     assert 'index.php?asset=app.js&amp;v=' in html
     app = get('?asset=app.js').read().decode()
+    pending = ['app.js']
+    checked = set()
+    while pending:
+        name = pending.pop()
+        if name in checked:
+            continue
+        checked.add(name)
+        module = get('?asset=' + name)
+        assert 'text/javascript' in module.headers['Content-Type'], name
+        for url in re.findall(r"""from\s+["'](\./[^"']+)["']""", module.read().decode()):
+            match = re.fullmatch(r'\./index\.php\?asset=([\w-]+\.js)&v=[a-f0-9]{64}', url)
+            assert match, (name, url)
+            pending.append(match.group(1))
+    assert 'config-migrate.js' in checked
     assert '"./index.php?asset=config-form.js&v=' in app
     assert '"./index.php?asset=ui.js&v=' in app
     assert '"./index.php?asset=dns.js&v=' in app
