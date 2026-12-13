@@ -140,8 +140,10 @@ export function setParameterTitle(revision, path, title) {
   let schema = revision.schema ??= {type:"object"};
   for (const key of path) {
     if (Array.isArray(value)) {
+      schema.type ??= "array";
       schema = schema.items ??= {};
     } else {
+      schema.type ??= "object";
       const properties = schema.properties ??= {};
       if (!Object.hasOwn(properties, key)) Object.defineProperty(properties, key, {value:{},enumerable:true,writable:true,configurable:true});
       schema = properties[key];

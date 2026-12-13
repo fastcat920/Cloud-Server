@@ -110,3 +110,11 @@ assert.equal(revision.schema.properties.latency.properties.display_number.title,
 setParameterTitle(copy,['latency','display_number'],'');
 assert.equal(copy.schema.properties.latency.properties.display_number.title,undefined);
 console.log('PASS: nested display titles, payload preservation, revision isolation and clearing');
+assert.equal(revision.schema.properties.latency.type, 'object');
+const titleRevision = {content:{nodes:[{options:{enabled:false}}]}};
+setParameterTitle(titleRevision, ['nodes',0,'options','enabled'], '启用');
+const nodes = titleRevision.schema.properties.nodes;
+assert.equal(nodes.type, 'array');
+assert.equal(nodes.items.type, 'object');
+assert.equal(nodes.items.properties.options.type, 'object');
+assert.equal(titleRevision.content.nodes[0].options.enabled, false);

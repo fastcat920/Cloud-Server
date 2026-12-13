@@ -41,3 +41,16 @@ try {
     foreach ($files as $file) { $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname()); }
     rmdir($directory);
 }
+
+$legacyTitles = json_decode('{"type":"object","properties":{"nodes":{"items":{"properties":{"enabled":{"title":"启用"}}}}}}', true);
+$fixed = Plans::checkSchema($legacyTitles, true);
+Plans::checkSchema($fixed);
+check($fixed['properties']['nodes']['items']['properties']['enabled']['title'] === '启用', 'lost title');
+$legacyTitles['properties']['nodes']['items']['type'] = 'string';
+try {
+    Plans::checkSchema($legacyTitles, true);
+    throw new RuntimeException('accepted conflicting type');
+} catch (RuntimeException $error) {
+    check(str_contains($error->getMessage(), '$.nodes[]'), 'missing schema error path');
+}
+echo "PASS: repair missing container types and reject conflicting types with paths\n";

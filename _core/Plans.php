@@ -120,12 +120,17 @@ final class Plans
             throw new \RuntimeException('字段数值过小：'.$path);
         }
     }
-    public static function checkSchema(array $schema): void
+    public static function checkSchema(array $schema, bool $repairContainers = false): array
     {
         if (($schema['type'] ?? '') !== 'object' || !is_array($schema['properties'] ?? null)) {
             throw new \RuntimeException('结构模板必须包含 type: object 和 properties');
         }
-        $walk = function (array $node, int $depth = 0) use (&$walk) {
+        $walk = function (array &$node, int $depth = 0, string $path = '$') use (&$walk, $repairContainers) {
+            // Older editors created title-only nodes before adding nested fields.
+            if ($repairContainers && !array_key_exists('type', $node)) {
+                if (isset($node['properties']) && !isset($node['items'])) $node['type'] = 'object';
+                if (isset($node['items']) && !isset($node['properties'])) $node['type'] = 'array';
+            }
             if (isset($node['properties']) && (!is_array($node['properties']) || ($node['properties'] !== [] && array_is_list($node['properties'])))) {
                 throw new \RuntimeException('properties 必须是字段定义对象');
             }
@@ -156,23 +161,24 @@ final class Plans
             if (isset($node['type']) && !in_array($node['type'], ['object','array','string','integer','number','boolean','null'], true)) {
                 throw new \RuntimeException('不支持的模板字段类型');
             }
-            foreach ($node['properties'] ?? [] as $child) {
+            foreach ($node['properties'] ?? [] as $key => $child) {
                 if (!is_array($child)) {
                     throw new \RuntimeException('字段定义必须是对象');
                 }
-                $walk($child, $depth + 1);
+                $walk($node['properties'][$key], $depth + 1, $path.'.'.$key);
             }
             if (isset($node['items'])) {
-                $walk($node['items'], $depth + 1);
+                $walk($node['items'], $depth + 1, $path.'[]');
             }
             if (isset($node['minimum']) && !is_int($node['minimum']) && !is_float($node['minimum'])) throw new \RuntimeException('minimum 必须是数字');
             foreach ($node['required'] ?? [] as $key) if (!array_key_exists($key,$node['properties'] ?? [])) throw new \RuntimeException('必填字段没有定义：'.$key);
-            if (isset($node['properties']) && ($node['type'] ?? '') !== 'object') throw new \RuntimeException('properties 只能用于对象');
-            if (isset($node['items']) && ($node['type'] ?? '') !== 'array') throw new \RuntimeException('items 只能用于数组');
+            if (isset($node['properties']) && ($node['type'] ?? '') !== 'object') throw new \RuntimeException($path.' 的 properties 只能用于对象，请检查参数组类型');
+            if (isset($node['items']) && ($node['type'] ?? '') !== 'array') throw new \RuntimeException($path.' 的 items 只能用于数组，请检查列表类型');
             if (array_key_exists('default',$node)) self::validate($node['default'],$node);
 
         };
         $walk($schema);
+        return $schema;
     }
     public static function diff(mixed $old, mixed $new, string $path = '$'): array
     {

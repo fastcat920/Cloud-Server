@@ -890,8 +890,7 @@ final class Api
                 if (!is_array($schema)) {
                     throw new ApiError('修订结构格式无效');
                 }
-                Plans::checkSchema($schema);
-                $r['schema'] = $schema;
+                $r['schema'] = Plans::checkSchema($schema, true);
             }
             if (array_key_exists('field_order', $this->input)) {
                 $order = $this->input['field_order'];
