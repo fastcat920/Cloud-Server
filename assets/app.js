@@ -1934,19 +1934,19 @@ const actions = {
   "config.fromtemplate": () => actions["config.new"]({ fresh: true }),
   "config.new": async (options = {}) => {
     const base = options.fresh ? null : currentVersion();
+    const templateId = base?.template_id ?? activePlan()?.template_id;
+    const template = state.templates.find(t => t.id === templateId);
+    if (!template) throw new Error("未找到结构模板，请检查方案设置");
+    const schema = template.schema;
     configId = await api("config.save", {
       plan_id: planId,
-      template_id: activePlan()?.template_id,
-      content:
-        base?.content ||
-        Object.fromEntries(
-          Object.entries(
-            state.templates.find((t) => t.id === activePlan()?.template_id)
-              ?.schema.properties || {},
-          )
-            .filter(([, v]) => Object.hasOwn(v, "default"))
-            .map(([k, v]) => [k, v.default]),
-        ),
+      template_id: templateId,
+      ...(base ? {schema: base.schema, field_order: base.field_order} : {}),
+      content: base?.content ?? schema.default ?? Object.fromEntries(
+        Object.entries(schema.properties || {})
+          .filter(([, field]) => Object.hasOwn(field, "default"))
+          .map(([key, field]) => [key, field.default]),
+      ),
       mode: base?.mode || "plain",
       summary: "新建草稿",
     });

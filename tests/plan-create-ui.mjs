@@ -16,3 +16,20 @@ for(const creation of ['copy','template']){
  else assert.equal(calls[1].data.content.domains[0],'example');
 }
 console.log('PASS: plan creation sources create matching independent first drafts');
+
+const draftActions = src.slice(src.indexOf('  "config.fromtemplate":'), src.indexOf('  "config.clone":'));
+const base = {template_id:1, content:{_comment_gateways:['old']}, schema:{type:'object',properties:{_comment_gateways:{type:'array'}}},field_order:{'[]':['_comment_gateways']}};
+const target = {id:2,schema:{default:{_comment_gateways:'说明'},properties:{_comment_gateways:{type:'string'}}}};
+let saved;
+const context = {state:{templates:[{id:1},target]},currentVersion:()=>base,activePlan:()=>({template_id:2}),planId:1,configId:1,refresh:async()=>{},api:async(_,data)=>{saved=data;return 3;}};
+const drafts = vm.runInNewContext('const actions={'+draftActions+'}; actions',context);
+await drafts['config.new']();
+assert.equal(saved.template_id,1);
+assert.equal(saved.schema,base.schema);
+assert.equal(saved.content,base.content);
+assert.equal(saved.field_order,base.field_order);
+await drafts['config.fromtemplate']();
+assert.equal(saved.template_id,2);
+assert.equal(saved.content._comment_gateways,'说明');
+assert.equal(saved.schema,undefined);
+console.log('PASS: new drafts keep revision schema and fresh drafts use template defaults');
